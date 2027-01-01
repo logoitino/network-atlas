@@ -3,6 +3,7 @@
    every trunk and patch cord with lengths and slack loops, a pull list / cable schedule (CSV), TOR / EOR / MOR
    comparison, OOB management per row and spine placement. */
 import {deviceUnits,type Board,type Device,type Site} from '../board.ts';
+import {r1} from '../shared/num.ts';
 import {portDisplayName,portTitle} from '../portNames.ts';
 import {CABLE_TYPES} from '../cabling.ts';
 import {QSFP_OPTICS} from '../optics.ts';
@@ -11,7 +12,7 @@ import {RACK_U_MAX,CONSOLE_SERVERS,OOB_SWITCHES,POLARITY,RACK_PDUS,TRAY_FILL_MAX
 import {circuitForPdu} from './powerPlan.ts';
 import {allSlots,calc,dcSite,fibrePlan,labelOf,pdusPerSide,readDc,routeSlots,rowRect,slotOfRack,withDc,type DcIssue,type DcModel,type PlacedSlot} from './model.ts';
 
-const r1=(n:number)=>Math.round(n*10)/10;
+
 export const U_M=.04445;
 export const PATCH_LENGTHS=[.5,1,2,3,5,7,10,15,20,30];
 export const DAC_LENGTHS=[.5,1,1.5,2,2.5,3,5];

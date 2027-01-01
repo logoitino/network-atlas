@@ -4,7 +4,7 @@
    engine simulates it (router-on-a-stick on the gateway LAN uplink, stateful zone ACLs, masquerade NAT, DHCP pools,
    floating/ECMP default routes, SSIDs per band, switch port profiles with PoE). */
 import {ports,type Board,type Device,type PortProfile} from '../board.ts';
-import type {Acl,AclRule,DhcpPool,NetConfig} from '../net/types.ts';
+import type {AclRule,DhcpPool,NetConfig} from '../net/types.ts';
 import {flavorOf,cliName,netOf,mask2len,len2mask,maskToWild,ip2n,n2ip,isIp,parseCidr,hostLabel,type NetExt} from './common.ts';
 import {specFor} from '../specs/index.ts';
 import {panelSpec} from '../panels.ts';
@@ -198,7 +198,6 @@ export const newWifi=(name:string,network:string,psk?:string,bands:UWifi['bands'
 export const newProfile=(name:string,native:string|'none',tagged:UPortProfile['tagged'],poe?:UPoe):UPortProfile=>({id:uid('p'),name,native,tagged,...(poe?{poe}:{})});
 export const newRule=(name:string,action:URule['action'],from:string,to:string):URule=>({id:uid('r'),name,action,from,to,enabled:true});
 export const unifiPortName=(d:Device,p:string)=>panelSpec(d).jacks.find(j=>j.slot===p)?.label.match(/^Port \d+/)?.[0]??`Port ${ports(d).indexOf(p)+1}`;
-export const describeSite=(s:USite)=>`${s.networks.length} networks, ${s.wifi.filter(w=>w.enabled).length} WiFi, ${s.profiles.length} custom port profiles, ${s.rules.length} rules, WAN ${s.wan.wan2?s.wan.mode:'single'}`;
 void hostLabel;void flavorOf;
 
 const hashStr=(t:string)=>{let h=2166136261;for(const ch of t)h=Math.imul(h^ch.charCodeAt(0),16777619)>>>0;return h;};

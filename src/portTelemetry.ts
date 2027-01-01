@@ -10,7 +10,7 @@ import {patchPartner,ocsPartner,frontPortNumber,panelSpec} from './panels.ts';
 import {cableLength as sharedCableLength} from './path/lengths.ts';
 import {traceRun} from './tools/instruments/common.ts';
 import {copperCategory,negotiateCopper,type CopperRate} from './linkRate.ts';
-import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,SFP_OPTICS,isSfpOptic,qsaInner,spanAmplified} from './optics.ts';
+import {CAGE_RATE,QSFP_OPTICS,isCageClass,isQsfpOptic,opticFitsCage,SFP_OPTICS,isSfpOptic,spanAmplified} from './optics.ts';
 
 /* Simulated, deterministic per-port telemetry. Every value is derived from the board (cables, optics,
    power, VLANs, device positions) plus a stable hash of ids, so the same lab always shows the same

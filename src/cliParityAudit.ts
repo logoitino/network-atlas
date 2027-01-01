@@ -10,7 +10,7 @@
    3) replays those exact vendor CLI lines through `runLiveCli` so `device.name`, `device.disabled`, `device.net.ifaces`,
       `device.net.vlans`, and `device.net.routes` update identically for both the logical engine and the UI Inspector. */
 import {at,ports,type Board,type Device} from './board.ts';
-import {dev,board} from './exercises/kit.ts';
+import {dev} from './exercises/kit.ts';
 import {applianceModels,references,type ApplianceModel} from './references.ts';
 import {SPECS} from './specs/index.ts';
 import {cliName,cliPortName,flavorOf,type Flavor} from './cli/common.ts';

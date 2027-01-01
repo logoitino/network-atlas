@@ -8,10 +8,10 @@ import {applianceModels,type ApplianceModel,type Reference} from '../references.
 import {poeBudget,poePort} from '../portTelemetry.ts';
 import type {Acl,DhcpPool,NetConfig} from '../net/types.ts';
 import {portDisplayName} from '../portNames.ts';
-import {apCountFor,AP_RULE,AP_RULE_WHY,apRuleWhy} from './wifi.ts';
+import {apCountFor,AP_RULE,apRuleWhy} from './wifi.ts';
 import {areaText} from './units.ts';
 import {PD_W,PD_CLASS,poeNeed,poeFits,HEADROOM,POE_HEADROOM_WHY} from './poe.ts';
-import {fhrpEntry,fhrpName,Kit,subnet,prefixFor,wildcard,type Subnet} from './kit.ts';
+import {fhrpEntry,Kit,subnet,prefixFor,wildcard,type Subnet} from './kit.ts';
 import {modelSpec,cameraFor} from './advisor.ts';
 import type {Probe} from './verify.ts';
 import type {Plan,PlanRequest} from './types.ts';
@@ -78,7 +78,7 @@ export function campusModels(req:PlanRequest){
  const sp=modelSpec(String(access.modelKey),'switch');
  return {access,core,fw,ap,server,router,pc,phone,accessPorts:sp.rj45||48,poeW:sp.poeW??0};
 }
-const mk=(m:M)=>m.reference?{reference:m.reference}:{modelKey:m.modelKey};
+export const mk=(m:M)=>m.reference?{reference:m.reference}:{modelKey:m.modelKey};
 
 /** Ports and AP counts for one site. */
 export function demand(req:PlanRequest,users=req.users){

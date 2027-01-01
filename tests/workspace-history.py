@@ -33,7 +33,7 @@ def verify(browser, sandbox):
     click('Project Studio')
     people = pg.get_by_label('People', exact=True)
     people.fill('37')
-    pg.get_by_role('button', name='Design it →', exact=True).click()
+    pg.get_by_role('button', name='Design →', exact=True).click()
     expect(pg.locator('.st-drills')).to_be_visible()
     back.click()
     expect(people).to_have_value('37')

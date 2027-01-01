@@ -16,6 +16,8 @@
    Every number is computed from the planned board (the same data the rest of the lab uses), never typed in by hand.
    Prices are never invented: costs come from the BOM only when it carries them. */
 import {areaText} from './units.ts';
+import {escHtml as esc} from '../shared/text.ts';
+import {r1} from '../shared/num.ts';
 import type {Board,Device} from '../board.ts';
 import {deviceUnits} from '../board.ts';
 import type {Plan,PlanRequest,NetworkTier} from './types.ts';
@@ -31,7 +33,7 @@ import {rackPower,rackThermal} from '../power.ts';
 import {cableSpec,FIXED_LENGTHS} from '../cableSpec.ts';
 import {PHYSICAL} from '../specs/physical.ts';
 import {flavorOf} from '../cli/common.ts';
-import {apCountFor,AP_RULE_WHY,apRuleWhy} from './wifi.ts';
+import {apCountFor,apRuleWhy} from './wifi.ts';
 import {commandsFor} from '../cli/intents.ts';
 import type {CableType} from '../board.ts';
 
@@ -213,7 +215,7 @@ const PHASES:{id:BuildPhaseId;title:string}[]=[{id:'site-prep',title:'Site prepa
  {id:'config',title:'Configuration'},{id:'test',title:'Test and certify'},{id:'cutover',title:'Cutover'},{id:'handover',title:'Handover'}];
 const GUIDE_TO_PHASE:Partial<Record<BuildStep['phase'],BuildPhaseId>>={survey:'site-prep',receiving:'site-prep',rack:'rack-power',power:'rack-power',cable:'cabling',label:'cabling',inspect:'cabling',certify:'test',
  console:'staging',firmware:'staging',base:'config',l2:'config',l3:'config',services:'config',endpoints:'test',verify:'test',save:'handover'};
-const r1=(x:number)=>Math.round(x*10)/10;
+
 
 /** Phased tasks with checklists, dependencies, hours and owner roles, derived from the plan and its build guide. */
 export function buildPlan(plan:Plan,brief?:ProjectBrief):BuildPlan{
@@ -293,7 +295,7 @@ export function planProject(input:ProjectBrief|Requirements):Project{
  return {brief,plan,checks,materials,build,mops,summary:{pass:n('pass'),warn:n('warn'),fail:n('fail'),devices:plan.board.devices.length,racks:plan.board.racks.length,cables:plan.board.cables.length,hours:build.totalHours}};
 }
 
-const esc=(s:unknown)=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]!));
+
 /** A printable project document: brief, design checks, materials, build plan and every MOP. */
 export function projectReport(p:Project):string{
  const H:string[]=[];const tr=(cells:unknown[],th=false)=>`<tr>${cells.map(c=>th?`<th>${esc(c)}</th>`:`<td>${esc(c)}</td>`).join('')}</tr>`;

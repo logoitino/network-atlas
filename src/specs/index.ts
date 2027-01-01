@@ -1,6 +1,7 @@
 /* Pure helpers over the datasheet capability model: lookup, feature support, live limit checks, datasheet tables,
    comparisons and realistic `show version` / `show platform` / `show license` text for the CLI. */
-import {catalog,ports as devicePorts,type Board,type Device} from '../board.ts';
+import {ports as devicePorts,type Board,type Device} from '../board.ts';
+import {h32} from '../shared/text.ts';
 import {panelSpec,type Jack} from '../panels.ts';
 import {psuBays,type PsuBay} from '../hardware.ts';
 import {portOptic} from '../cabling.ts';
@@ -73,8 +74,6 @@ export function modelledGroups(s:DeviceSpec):PortGroup[]{
 const jackConn=(j:Jack):string=>j.conn==='management'?'RJ45':j.conn;
 /** Simulated data jacks in panel order. */
 export const dataJacks=(d:D):Jack[]=>{const p=panelSpec(d) as ReturnType<typeof panelSpec>&{rearJacks?:Jack[]};return [...p.jacks,...(p.rearJacks??[])].filter(j=>j.slot&&j.slot!=='Mgmt0'&&(j.conn as string)!=='STACK'&&!/passes through to front/.test(j.label));}; // an MPO adapter's rear side is the same adapter as its front
-/** Dedicated stacking connectors drawn on the faceplate (not data ports). */
-export const stackJacks=(d:D):Jack[]=>{const p=panelSpec(d) as ReturnType<typeof panelSpec>&{rearJacks?:Jack[]};return [...p.jacks,...(p.rearJacks??[])].filter(j=>(j.conn as string)==='STACK');};
 /** Spec port group that a simulator slot belongs to (matched by connector and faceplate order). */
 export function portGroupFor(d:D,slot:string):PortGroup|undefined{
  const s=specFor(d);if(!s)return;const jacks=dataJacks(d),j=jacks.find(x=>x.slot===slot);if(!j)return;
@@ -210,7 +209,7 @@ export function compareSpecs(keys:string[]):{header:string[];rows:{section:strin
 }
 
 /* ───────── CLI text ───────── */
-function h32(s:string){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+
 const serialOf=(d:Pick<Device,'id'>,p='SIM')=>`${p}${(h32(d.id).toString(36).toUpperCase()+'00000000').slice(0,8)}`;
 const macOf=(d:Pick<Device,'id'>)=>{const h=h32(d.id+'mac');return `02${((h>>>16)&255).toString(16).padStart(2,'0')}.${((h>>>8)&255).toString(16).padStart(2,'0')}${(h&255).toString(16).padStart(2,'0')}.${((h>>>4)&0xffff).toString(16).padStart(4,'0')}`;};
 const pid=(s:DeviceSpec)=>s.sku?.[0]?.replace(/-[EA]$/,'')??s.model.replace(/^(Catalyst|Nexus) /,'');
@@ -341,6 +340,4 @@ export function showLicenseLines(d:ShowDev):string[]{
  }
 }
 
-/** Every catalog model key (appliance models + chassis references) — for coverage checks. */
-export function catalogKinds():string[]{return Object.keys(catalog);}
 export {devicePorts};

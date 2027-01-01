@@ -37,7 +37,6 @@ function v6Objs(A:V34Api,c:Any,n:Any):Any[]{const m=c.s.mode;
  return A.targets(c).map((p:string)=>A.ifc(n,p));}
 const v6Of=(o:Any):V6If=>(o.ipv6??={});
 const addrsOf=(v:V6If)=>(v.addresses??=[]);
-const macOfSession=(A:V34Api,c:Any)=>c.s.mode==='svi'?macFor(c.d.id,'vlan'+A.sviKey(c)):c.s.mode==='loop'?macFor(c.d.id,'lo'+c.s.port):macFor(c.d.id,c.s.port||'');
 
 export function registerV34(A:V34Api){const {confG,ifG,execG,xG,edit,ok,caretFor}=A;
  const isRouterCapable=(c:Any)=>c.d.kind!=='switch'||!!A.extOf(c.d).ipRouting||c.f!=='ios';

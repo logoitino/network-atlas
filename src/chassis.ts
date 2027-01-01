@@ -12,13 +12,13 @@ import type {Board,Device,Kind} from './board.ts';
 import {basePorts,carrier,deviceUnits,portMedium,ports,isShelf} from './board.ts';
 import {panelSpec,usesPanelPorts,ledLegend,jackLegend,U_H,RACK_FACE_W,type Extra,type Jack,type PanelSpec
 ,modSig} from './panels.ts';
-import {deviceOnline,fanBays,hasDualPsu,portOptic,psuBays,psuPair,transceivers} from './hardware.ts';
+import {deviceOnline,fanBays,hasDualPsu,portOptic,psuBays,psuPair} from './hardware.ts';
 import {deviceComponents,ledState} from './anatomy.ts';
 import {physicalPortPositions} from './physicalPorts.ts';
 import {portStat,poeBudget,type PortState} from './portTelemetry.ts';
 import type {Cable,CableType} from './board.ts';
 import type {OpticKind} from './hardware.ts';
-import {QSFP_OPTICS,isQsfpOptic,SFP_OPTICS,isSfpOptic,pullTabColour,opticVendor,type OpticVendor} from './optics.ts';
+import {QSFP_OPTICS,isQsfpOptic,isSfpOptic,pullTabColour,opticVendor,type OpticVendor} from './optics.ts';
 import {opticLook,slotModule,type OpticLook} from './opticsCatalog.ts';
 import {cageClass,isRj45Cable,CABLE_STYLE} from './cabling.ts';
 

@@ -14,12 +14,13 @@
      SSH to a data interface is enabled from FDM / FMC, which the lab does not model, so the engine refuses it with that reason (engine.ts). `https-access-list` is stored and shown but not enforced: no HTTPS session is judged by it.
    - UniFi: no per-device source-address SSH list (secondary summary citing Ubiquiti Help Center 204909374), so it is never restricted. */
 import type {Device} from '../board.ts';
+import {ip2n as n2} from '../shared/num.ts';
 import type {Acl,NetConfig} from './types.ts';
 import {flavorOf} from '../cli/common.ts';
 import {fosAdmitLines,panosAdmitLines} from '../cli/firewall.ts';
 
 export type MgmtGate={name:string;acl:Acl;os:string;drop:boolean;where:string;/** the interface the list covers, when it is not the whole box */scope?:string;/** PAN-OS: the interface management profile whose list it is */prof?:string};
-const n2=(s:string)=>s.split('.').reduce((a,x)=>a*256+Number(x),0);
+
 const wildOf=(mask:string)=>{const m=n2(mask),w=(0xffffffff-m)>>>0;return [w>>>24,(w>>>16)&255,(w>>>8)&255,w&255].join('.');};
 
 const cidrToRule=(cidr:string,seq:number)=>{const [ip,lenStr]=cidr.split('/');const len=lenStr===undefined?32:Number(lenStr);const m=len<=0?0:len>=32?0xffffffff:(~((1<<(32-len))-1))>>>0;const w=(0xffffffff-m)>>>0;return {seq,action:'permit' as const,src:ip,srcWild:[w>>>24,(w>>>16)&255,(w>>>8)&255,w&255].join('.')};};

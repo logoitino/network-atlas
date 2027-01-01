@@ -1,4 +1,5 @@
 import type {Exercise,ExerciseTask} from './types.ts';
+import {ip2n as n2} from '../shared/num.ts';
 import {board,dev,wire,pass,fail,problems,net,hasRoute,type ExerciseModule} from './kit.ts';
 import {ospfNeighborsFor} from '../net/engine.ts';
 import type {Board} from '../board.ts';
@@ -11,7 +12,7 @@ function ospfProblem(b:Board,id:string,n:number):string{
  return [!lo||lo.ip!==rid?`${name} needs interface Loopback0 ${rid}/32.`:'',!o?`${name} has no router ospf 1.`:'',o&&o.routerId!==rid?`${name} router-id should be ${rid}.`:'',
   o&&!Object.values(c.ifaces??{}).every(i=>!i.ip||covers(i.ip))?`${name}: not every transit link is in area 0.`:'',o&&lo&&!covers(lo.ip)?`${name}: Loopback0 is not advertised in area 0.`:''].filter(Boolean).join(' ');
 }
-const n2=(s:string)=>s.split('.').reduce((a,x)=>a*256+Number(x),0);
+
 const ipIn=(ip:string,netw:string,wild:string)=>{const w=n2(wild);return (n2(ip)|w)===(n2(netw)|w);};
 const routerTask=(r:typeof R[number]):ExerciseTask=>({id:`ospf-${r.id}`,title:`Enable OSPF area 0 on ${r.id.toUpperCase()} with Loopback0 ${r.n}.${r.n}.${r.n}.${r.n} as router-id`,
  why:r.n===1?'A loopback never goes down, so it makes a stable router-id and a reachable management address.':undefined,

@@ -56,10 +56,5 @@ export function negotiate(leds:T.Mesh[],amber:T.Material,ms:number,finish:()=>vo
 export function negotiationMs(cable:string|undefined,speedMbps?:number):number{
  const c=String(cable??'');if(/dac|aoc|aec|twinax/i.test(c))return 800;if(/om\d|os2|mpo|lc|sc|fiber/i.test(c))return 1100;if(/cat|rj|ethernet/i.test(c))return (speedMbps??1000)>=10000?3000:2600;return 1500;
 }
-/** Racked gear sinks into its U with a soft spring (from `drop` above). */
-export function settleInto(obj:T.Object3D,drop:number){
- if(reduced())return;const y=obj.position.y;obj.position.y=y+drop;
- const tw:Tween&{kind?:string}={t0:now(),dur:.5,step:(_f,el)=>{obj.position.y=y+drop*(1-settleSpring(el));},end:()=>{obj.position.y=y;}};tw.kind='settle';add(tw);
-}
 /** Stop every tween at once (scene teardown / tests). */
 export function tactileClear(){for(const t of [...tweens]){t.step(1,t.dur);t.end?.();}tweens.clear();}

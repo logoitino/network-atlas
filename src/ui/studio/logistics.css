@@ -65,7 +65,6 @@ main.studio .st-main .st-logistics-entry-toggle{display:grid;grid-template-colum
 .st-est-ext-box{display:grid;gap:4px;min-width:0}
 .st-est-ext-box>span{font-size:11.5px;font-weight:600;color:#33454d}
 .st-est-ext{display:flex;align-items:center;min-height:var(--st-logistics-target);font-family:ui-monospace,Menlo,monospace;font-weight:600;color:#102229}
-.st-est-toolbar{display:flex;flex-wrap:wrap;gap:var(--sp-2,8px);align-items:center;margin-top:var(--sp-3,12px);padding-top:var(--sp-2,8px);border-top:1px solid var(--st-logistics-line)}
 .st-filter-pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:var(--sp-2,8px)}
 main.studio .st-main .st-logistics .st-pill-btn{min-height:28px;padding:2px 10px;border-radius:999px;font-size:11.5px}
 main.studio .st-main .st-logistics .st-pill-btn[aria-pressed=true]{background:#0b7a5a;color:#fff;border-color:#0b7a5a}

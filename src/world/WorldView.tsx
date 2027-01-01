@@ -2,7 +2,7 @@
    offices downtown, the ISP POP in the middle, data-center campuses at the edge — with semantic zoom:
    CITY (buildings + network enclosures + WAN fibre) → SITE (walls, rooms, racks, devices, conduit) → DEVICE (callout).
    SVG only, React state only. Labels are drawn in screen space so they stay readable at every zoom. */
-import {Component,lazy,Suspense,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent,type ReactNode} from 'react';
+import {Component,Suspense,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent,type ReactNode} from 'react';
 import {boardGeneration,readWorldState,writeWorldState} from '../ui/surfaceState.ts';
 import {SITE_KINDS,deviceUnits,type Board,type Device,type Site,type SiteKind,type SiteOpening,type SiteWallMaterial,type SiteZone,type SiteZoneKind} from '../board.ts';
 import {deviceRole,roleStyle,ROLE_STYLE} from '../roles.ts';

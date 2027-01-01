@@ -1,6 +1,7 @@
 /* Plans: construction drawings for the network build — a calm, Bluebeam-style sheet viewer with calibrate, measure,
    trace, telecom stamps, pathways and cable runs, a live markups list, quantity takeoff, design checks that explain
    the rule behind them, and Build in World. Everything edits board.plans through the board's undo history. */
+import {StudioSwitch} from '../ui/studio/StudioSwitch.tsx';
 import {paper} from '../ui/theme.ts';
 /* words the label() calls colour: paper('#14232b','fg') paper('#1d4fa8','fg') paper('#b42318','fg') paper('#5b6b73','fg') */
 import {useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent,type ReactNode} from 'react';
@@ -22,7 +23,6 @@ type View={x:number;y:number;k:number};
 type Ask=null|{kind:'calibrate';a:PlanPt;b:PlanPt}|{kind:'room';pts:PlanPt[]}|{kind:'text';at:PlanPt};
 type Panel='markups'|'takeoff'|'checks'|'learn';
 const LAYER_LABEL:Record<PlanLayer,string>={architecture:'Architecture',telecom:'Telecom',review:'Review & measure'};
-const LAYER_OF:Record<MarkupKind,PlanLayer>={length:'review',polylength:'review',area:'review',room:'architecture',wall:'architecture',symbol:'telecom',pathway:'telecom',run:'telecom',cloud:'review',text:'review'};
 const WALL_COLOR:Record<WallMaterial,string>={drywall:'#3b4a52',brick:'#9a4a2a',concrete:'#1f2a30',glass:'#2b8fbf',wood:'#8a6a3c'};
 const KIND_LABEL:Record<MarkupKind,string>={length:'Length',polylength:'Polylength',area:'Area',room:'Room',wall:'Wall',symbol:'Stamp',pathway:'Pathway',run:'Cable run',cloud:'Cloud',text:'Text'};
 const GROUPS:{label:string;tools:Tool[]}[]=[{label:'Navigate',tools:['select','pan']},{label:'Scale',tools:['calibrate']},{label:'Measure',tools:['length','polylength','area']},{label:'Draw',tools:['room','wall','cloud','text']},{label:'Telecom',tools:['symbol','pathway','run']}];
@@ -218,7 +218,7 @@ export function PlansView({board,onChange,onOpenWorld,onOpenStudio}:{board:Board
   </header>
 
   <aside className="pl-sheets" aria-label="Sheets">
-   {onOpenStudio&&<button type="button" className="pl-studio-back" onClick={onOpenStudio} title="Return to Project Studio (Plan, Design, Materials & Estimating)">← Project Studio</button>}
+   {onOpenStudio&&<StudioSwitch at="plans" onGo={onOpenStudio}/>}
    <h2>Sheets</h2>
    <ol>{book.sheets.map(s=><li key={s.id}><button type="button" aria-current={s.id===sheet.id?'page':undefined} onClick={()=>commit({...book,active:s.id},`Opened ${s.name}`)}><b>{s.name}</b><small>Floor {s.floor} · {s.scale?'calibrated':'not calibrated'} · {s.markups.length} markups</small></button></li>)}</ol>
    <div className="pl-sheet-acts">

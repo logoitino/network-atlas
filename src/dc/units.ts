@@ -2,6 +2,7 @@
    floor PDU / RPP, busway) with live readouts, what it feeds, its alarms and its adjustable setpoints. No CLI and no
    configuration — only setpoints, monitoring and supply. Pure (built from the DC model + DCIM telemetry). */
 import type {Board} from '../board.ts';
+import {r0,r1,r2} from '../shared/num.ts';
 import {CDUS,CHILLERS,COOLING_UNITS,DISTRIBUTION,GENERATORS,SWITCHGEAR,UPS_UNITS} from './catalog.ts';
 import {allSlots,calc,dcSite,labelOf,readDc,upsUnitKW,type DcModel} from './model.ts';
 import {relHumidity,DEW_POINT_C,type Alarm,type Telemetry} from './dcim.ts';
@@ -13,7 +14,7 @@ export type FrontPanel={screen:string[];leds:{label:string;on:boolean;color:'gre
 export type FacilityUnit={id:string;kind:UnitKind;name:string;model:string;hallId?:string;state:'normal'|'warning'|'alarm'|'off'|'standby';
  setpoints:(SetpointDef&{value:number|boolean|string})[];readings:Reading[];supply:SupplyRow[];alarms:Alarm[];front:FrontPanel;
  /** Management already on the unit (e.g. web / SNMP / Modbus card), shown under Monitoring. */mgmt:string};
-const r0=(x:number)=>Math.round(x),r1=(x:number)=>Math.round(x*10)/10,r2=(x:number)=>Math.round(x*100)/100;
+
 const amps3=(kW:number,v:number,pf=.95)=>r0(kW*1000/(Math.sqrt(3)*v*pf));
 const defs=(m:DcModel,id:string,kind:UnitKind)=>SETPOINTS[kind].map(d=>({...d,value:sp(m,id,kind,d.key)}));
 const st=(al:Alarm[],base:FacilityUnit['state']='normal'):FacilityUnit['state']=>al.some(a=>a.severity==='critical')?'alarm':al.some(a=>a.severity==='warn')?'warning':base;

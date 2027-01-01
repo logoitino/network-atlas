@@ -12,7 +12,6 @@ export type CcieTechItem={
 };
 
 export const CCIE_EI_CAPSTONE_ID='ccie-ei-capstone';
-export const CCIE_EI_PRESET_ID='ccie-ei';
 
 export const CCIE_EI_TECHNOLOGIES:readonly CcieTechItem[]=[
  {id:'ospf',name:'OSPF (Area 0 & Area 10)',domain:'IGP & Core',blurb:'Single-area & multi-area ABRs, Type-3 range summarization, and cost tuning.',exerciseId:'ospf-multi-area',secondaryExerciseId:'ospf-single-area'},

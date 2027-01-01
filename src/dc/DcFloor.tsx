@@ -5,8 +5,7 @@ import {paper} from '../ui/theme.ts';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type PointerEvent as RPE,type ReactNode} from 'react';
 import {MAX_RACKS,deviceUnits,ports,type Board} from '../board.ts';
 import {CABINETS,CABINET_KEYS,COOLING_TYPES,COOLING_UNITS,TOPOLOGIES,TRAYS,TRAY_FILL_MAX_PCT,type CoolingType,type Topology,type TrayKind} from './catalog.ts';
-import {newDcSite,slotRect,perfTilesOf,setPerfTiles,setHallCooling,cabinetDrop,cabinetOf,placeCabinet,serviceZone,type CabinetDrop,labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
- type DcCalc,type DcHall,type DcIssue,type DcModel,type Pt,type RackCalc,type Rect} from './model.ts';
+import {newDcSite,slotRect,perfTilesOf,setPerfTiles,setHallCooling,cabinetDrop,cabinetOf,placeCabinet,serviceZone,type CabinetDrop,labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,type DcCalc,type DcHall,type DcIssue,type DcModel,type Pt,type RackCalc,type Rect} from './model.ts';
 import {ClockBar,MonitorPanel,faultKey,faultLabel,useDcimSim} from './DcMonitor.tsx';
 import {CablingTab,FacilityTab} from './DcPanels.tsx';
 import {BringupPanel} from './DcBringup.tsx';

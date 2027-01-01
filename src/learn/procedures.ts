@@ -277,8 +277,6 @@ export function checkProcedure(p:Procedure|string,c:ProcCtx):ProcCheck|null{cons
 // ---------------------------------------------------------------- Tools → "Label all cables (TIA-606-C)"
 import {ports as slotPorts} from '../board.ts';
 import {readDc,slotOfRack} from '../dc/model.ts';
-import {cliName} from '../cli/common.ts';
-import {realPortName} from '../references.ts';
 import {portDisplayName} from '../portNames.ts';
 /* TIA-606-C identifier used everywhere a cable end is labelled (label maker, planner riser cords, career objectives):
      FS.CAB-UU:PORT          e.g. 1A.A03-42:Te1/1/1   1A.IDF1-19:Gi1/0/49   WA.PC1F01-00:NIC1
@@ -291,7 +289,6 @@ import {portDisplayName} from '../portNames.ts';
         the printed position on patch panels (01, 24), the OS NIC name on servers (eno1, ens1f0), NIC<n> on PCs.
    A cable label carries both ends, "A / B", identical on both labels. */
 const ABBR:[RegExp,string][]=[[/^HundredGigE/,'Hu'],[/^FortyGigabitEthernet/,'Fo'],[/^TwentyFiveGigE/,'Twe'],[/^TenGigabitEthernet/,'Te'],[/^GigabitEthernet/,'Gi'],[/^FastEthernet/,'Fa'],[/^Ethernet(?=\d+\/)/,'Eth']];
-const abbr=(n:string)=>{for(const [re,a] of ABBR)if(re.test(n))return n.replace(re,a);return n;};
 const alnum=(s:string)=>s.replace(/[^A-Za-z0-9]/g,'').toUpperCase();
 /** The port token of a TIA-606 identifier (see the grammar above) — the shared one-word label name (src/portNames.ts 'label'),
     made unique on the device if two ports would print the same token. */

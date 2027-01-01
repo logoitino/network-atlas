@@ -8,7 +8,7 @@ import {portStat,fmtMac,macFor} from '../portTelemetry.ts';
 import {portOptic,deviceOnline} from '../hardware.ts';
 import type {Board,Device} from '../board.ts';
 import type {NetRuntime} from '../net/types.ts';
-import {cliName,resolveIf,extOf,cloneNet,patchDevice,hostLabel,mask2len,len2mask,parseCidr,netOf,isIp,isMask,ip2n,serialOf,pidOf,uptimeOf,hopsFrom,pingTally,orderedPorts as ports,type NetExt,type IfExt} from './common.ts';
+import {cliName,resolveIf,extOf,cloneNet,patchDevice,hostLabel,mask2len,len2mask,parseCidr,netOf,isIp,isMask,ip2n,pidOf,uptimeOf,hopsFrom,pingTally,orderedPorts as ports,type NetExt,type IfExt} from './common.ts';
 import {runningImage,imagesFor,imageByFile,compatible,patchFw} from './firmware.ts';
 import {fetchFile} from './fwcli.ts';
 import {configDiff} from './diff.ts';

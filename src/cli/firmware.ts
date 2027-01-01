@@ -4,6 +4,7 @@
    Device state lives in `net.firmware` (CLI-owned): {running, boot, files, install}. `running` is hardware state and
    survives reloads; `boot` (boot system / boot nxos / boot-config) is configuration and follows startup-config. */
 import type {Board,Device} from '../board.ts';
+import {h32chars as h32} from '../shared/text.ts';
 
 export type FwFamily='opengear'|'nodegrid'|'iosxe'|'iosxr'|'nxos'|'eos'|'junos'|'aoscx'|'fortios'|'fortiswitch'|'fortiap'|'panos'|'ftd'|'cumulus'|'nvos'|'sonic'|'ciena'|'f5'|'ise'|'netcloud'|'routeros'|'ciscoap'|'arubaap'|'unifi'|'meraki'|'none';
 export type FwImage={family:FwFamily;/** canonical version text the vendor prints (17.12.04, 10.3(4a), 4.31.2F, 23.4R2.13, FL.10.13.1040 …) */version:string;
@@ -14,7 +15,7 @@ export type FwFile={name:string;size:number;md5?:string;date?:string};
 export type FwState={running?:string;boot?:string[];files?:FwFile[];install?:{file:string;state:'added'|'activated';prev?:string};mode?:'install'|'bundle';secondary?:string;lastReset?:string};
 
 const mk=(m:Device|{modelKey?:unknown;kind?:string})=>String((m as {reference?:unknown}).reference||(m as {modelKey?:unknown}).modelKey||'').toLowerCase();
-const h32=(x:string)=>{let h=2166136261;for(const ch of x){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0;}return h>>>0;};
+
 const md5Of=(f:string)=>[0,1,2,3].map(i=>h32(f+i).toString(16).padStart(8,'0')).join('');
 const size=(f:string,base:number)=>base+(h32(f)%(base/50|0));
 
@@ -119,8 +120,6 @@ export function bootSelect(d:Device):{state:FwState;image:FwImage|undefined;note
 export function compatible(d:Device,file:string):{ok:boolean;why?:string}{const base=file.replace(/^.*[/:]/,'');if(imageByFile(d,base))return {ok:true};
  const other=vendorDepot().find(x=>x.file===base);if(other)return {ok:false,why:`image ${base} is built for ${other.family==='iosxe'&&/lite/.test(base)?'Catalyst 9200 (CAT9K_LITE_IOSXE)':other.family==='iosxe'&&/^c8000/.test(base)?'Catalyst 8000 Edge':other.family==='aoscx'?`the ${other.train} train`:'a different platform'}`};
  return {ok:false,why:`${base} is not a recognised software image for this platform`};}
-/** hostname-free boot ROM/loader text for the running image */
-export const romOf=(d:Device)=>runningImage(d)?.rom??'';
 export function patchFw(b:Board,id:string,fn:(st:FwState)=>void):Board{return {...b,devices:b.devices.map(x=>{if(x.id!==id)return x;const net=structuredClone(x.net??{}) as Record<string,unknown>;const st=((net.firmware??={}) as FwState);fn(st);return {...x,net} as Device;})};}
 /** uptime since the last boot (net.bootedAt), else a stable per-device figure */
 export function uptimeText(d:Device):string{const bt=(d.net as {bootedAt?:number}|undefined)?.bootedAt;let days:number,h:number,m:number;

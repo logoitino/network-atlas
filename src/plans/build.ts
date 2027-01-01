@@ -3,13 +3,14 @@
    measured lengths and TIA-606 style labels. Rebuilding the same sheets updates what they made and never touches
    anything the learner built by hand. */
 import {make,ports,type Board,type Cable,type Device,type Site,type SiteFloorPlan,type SiteWall,type SiteZone,type SiteZoneKind} from '../board.ts';
+import {r1} from '../shared/num.ts';
 import {freeSpot} from '../world/sites.ts';
 import type {PlanBook,PlanSheet,SymbolKind} from './types.ts';
 import {bbox,inside} from './measure.ts';
 import {links,rooms,roomsOf,symbolsOf} from './takeoff.ts';
 
 const UNIT_M=0.1,MARGIN=10; // world units are 0.1 m; 1 m of yard around the drawing
-const r1=(n:number)=>Math.round(n*10)/10;
+
 export const zoneId=(s:PlanSheet,m:string)=>`pz-${s.id}-${m}`;
 export const deviceId=(s:PlanSheet,m:string)=>`pd-${s.id}-${m}`;
 const wallId=(s:PlanSheet,m:string)=>`pw-${s.id}-${m}`;

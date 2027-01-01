@@ -4,6 +4,7 @@
    CX leaf-spine in 19-inch racks. Routing is OSPF ECMP over /31s so every rack-to-rack flow hashes
    across all planes. */
 import type {CableType,Device} from '../board.ts';
+import {mk} from './campus.ts';
 import type {ApplianceModel,Reference} from '../references.ts';
 import {powerProfile,rackPower} from '../power.ts';
 import {routesFor} from '../net/engine.ts';
@@ -28,7 +29,7 @@ function mgmtBase(n:NetConfig,d:Device){
  n.vty={transport:['ssh'],login:'local'};
  if(flavorOf(d)==='nxos')n.features=['bgp','interface-vlan','lacp','ssh'].filter(()=>true);
 }
-const mk=(m:M)=>m.reference?{reference:m.reference}:{modelKey:m.modelKey};
+
 const OSPF_ALL={net:'10.0.0.0',wildcard:'0.255.255.255',area:0};
 
 /** Cable a device's dedicated management port (Mgmt0) to the OOB switch: a real RJ-45 jack when the faceplate has one,

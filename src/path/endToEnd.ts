@@ -4,6 +4,8 @@
    The hop order comes from the traffic engine's real forwarding decision (VLAN/STP/routing/ECMP, src/net/traffic.ts);
    when forwarding fails the report falls back to a topology BFS over cables and says so. */
 import {at,type Board,type Cable,type Device} from '../board.ts';
+import {cablesOf} from '../net/diagnose.ts';
+import {r1,r3,fmtMetres as fmtLen} from '../shared/num.ts';
 import {CABLE_TYPES,CABLE_STYLE,inspectCableCompatibility,cableLegRate,cageClass,portOptic,type CableType} from '../cabling.ts';
 import {transceivers,type OpticKind} from '../hardware.ts';
 import {QSFP_OPTICS,QSFP_OPTIC_KEYS,opticFitsCage} from '../optics.ts';
@@ -49,7 +51,7 @@ export type PathReport={ok:boolean;from:string;fromName:string;to:string;toName:
  /** Inputs this result had to assume, with what the learner can do to replace each one. */assumptions:Assumption[];
  /** Performance factors (TCP throughput, jitter/bufferbloat, Wi-Fi airtime, firewall limits, MTU/overlay) and failure causes. */performance?:PathPerformance};
 
-const r1=(n:number)=>Math.round(n*10)/10,r3=(n:number)=>Math.round(n*1000)/1000;
+
 export const FRAME_BYTES=1500,PROP_NS_PER_M=5;
 /** Typical forwarding latency (µs) when the datasheet has none (assumption, store-and-forward class). */
 export const TYPICAL_FWD_US:Record<Device['kind'],number>={switch:5,router:30,firewall:60,server:0,workstation:0,ap:50,phone:0,patch:0,power:0};
@@ -58,7 +60,7 @@ export const WIFI_HOP_US=1500,WIFI_PHY_MBPS=1200;
 const POWER_KIND='power';
 
 const cableById=(b:Board,id?:string)=>id?b.cables.find(c=>c.id===id):undefined;
-const cablesOf=(b:Board,id:string)=>b.cables.filter(c=>c.a.device===id||c.b.device===id);
+
 const otherEnd=(c:Cable,id:string)=>c.a.device===id?c.b:c.a;
 const myEnd=(c:Cable,id:string)=>c.a.device===id?c.a:c.b;
 const portName=(b:Board,d:Device,p?:string)=>p?portLabel(b,d,p):undefined;
@@ -319,7 +321,7 @@ export function applyFix(b:Board,fix:FixAction):{board:Board;msg:string}|{error:
  return {board,msg:`Both ends now use ${transceivers[fix.optic].short}${fix.to?` on ${CABLE_TYPES[fix.to].label}`:''}.`};
 }
 
-const fmtLen=(m:number)=>m>=1000?`${(m/1000).toFixed(2)} km`:`${m.toFixed(m<10?1:0)} m`;
+
 /** What this report assumed, most actionable first: typical-length cables, ISP distance, Wi-Fi signal, client radio, Internet RTT. */
 export function assumptionsOf(r:PathReport):Assumption[]{
  const out:Assumption[]=[];

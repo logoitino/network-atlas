@@ -1,5 +1,5 @@
 import type {Exercise} from './types.ts';
-import {board,dev,host,wire,pass,fail,problems,net,linkProblem,cableOn,accessProblem,svc,plug,unplug,setHost,type ExerciseModule,type UiSolver} from './kit.ts';
+import {board,dev,host,wire,pass,fail,net,linkProblem,accessProblem,svc,plug,unplug,setHost,type ExerciseModule,type UiSolver} from './kit.ts';
 import {simulateTraffic} from '../net/traffic.ts';
 import {runLiveCli,initialCli} from '../manage.ts';
 import {parseBoard,type Board} from '../board.ts';

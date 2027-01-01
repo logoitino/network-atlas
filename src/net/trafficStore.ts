@@ -3,5 +3,4 @@
 import type {TrafficResult} from './traffic.ts';
 let current:TrafficResult|null=null;
 export const setTrafficSnapshot=(t:TrafficResult|null)=>{current=t;};
-export const getTrafficSnapshot=()=>current;
 export const portTraffic=(device:string,port:string)=>{const p=current?.ports[`${device}:${port}`];return p?{inBps:p.inBps,outBps:p.outBps,dropsPps:p.dropsPps,util:p.util}:undefined;};

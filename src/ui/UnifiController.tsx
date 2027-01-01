@@ -3,7 +3,7 @@
    switches/APs (src/cli/unifi.ts) so the simulator behaves like the configured network. */
 import {useEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react';
 import {ports,type Board,type Device} from '../board';
-import {setupDefaults,setupProblems,siteFromSetup,COUNTRIES,type USetup,compileUnifi,defaultSite,gatewayOf,siteOf,unifiRole,validateSite,builtinProfiles,newNetwork,newWifi,newProfile,newRule,apBands,wanPorts,unifiPortName,type USite,type UNetwork,type UWifi,type UPoe} from '../cli/unifi';
+import {setupDefaults,setupProblems,siteFromSetup,COUNTRIES,type USetup,compileUnifi,gatewayOf,siteOf,unifiRole,validateSite,builtinProfiles,newNetwork,newWifi,newProfile,newRule,apBands,wanPorts,unifiPortName,type USite,type UNetwork,type UWifi,type UPoe} from '../cli/unifi';
 import {portStat} from '../portTelemetry';
 import {SIGNATURES} from '../net/ips';
 

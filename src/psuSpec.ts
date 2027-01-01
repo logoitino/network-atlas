@@ -2,7 +2,7 @@
    handle-colour conventions. Public datasheets/hardware guides; anything vendor-typical or unverified is marked approx.
    Airflow vocabulary: "port-side intake" (cool air enters at the port side, exhausts at the PSU/fan side) and
    "port-side exhaust" (the reverse). In this lab, device.airflow 'front-to-back' = port-side intake when ports face the rack front. */
-import type {Board,Device} from './board.ts';
+import type {Device} from './board.ts';
 import {KIND_MODEL,powerProfile,FIXED_PSU} from './power.ts';
 
 export type ModuleAirflow='port-side-intake'|'port-side-exhaust';
@@ -82,7 +82,6 @@ export function airflowProblems(d:Device):string[]{
  if(wrong.length&&dirs.size===1)out.push(`${d.name} has ${wrong[0].dir.replace(/-/g,' ')} modules but is mounted ${d.airflow??'front-to-back'}: it would exhaust into the cold aisle. Fit ${want.replace(/-/g,' ')} PSUs/fans or turn the device.`);
  return out;
 }
-export function boardAirflowProblems(b:Board):{device:string;problem:string}[]{return b.devices.flatMap(d=>airflowProblems(d).map(problem=>({device:d.id,problem})));}
 
 /** Fan-module airflow options per model (part number + handle colour). Cisco Nexus (hardware installation guides):
     NXA-FAN-35CFM-PI = port-side intake (burgundy), NXA-FAN-35CFM-PE = port-side exhaust (blue) (93180YC-FX3 HIG); PSU -PI burgundy / -PE blue.
@@ -105,5 +104,3 @@ export function airflowOptions(d:Pick<Device,'kind'|'modelKey'|'reference'|'airf
  const out=src&&src.length?[...src]:[];
  const want=neededAirflow(d as Device);return out.sort((a,b)=>(a.dir===want?0:1)-(b.dir===want?0:1));
 }
-/** Default module part number for a slot (matches the airflow the mounting needs). */
-export const defaultModulePid=(d:Pick<Device,'kind'|'modelKey'|'reference'|'airflow'>,part:'psu'|'fan')=>airflowOptions(d,part)[0];

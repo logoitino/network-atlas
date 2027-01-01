@@ -11,6 +11,7 @@
      map       – no floor plan: a typical run for the environment (deterministic per cable id), flagged as an estimate.
    World coordinates: 1 unit ≈ 0.1 m (src/world/sites.ts). All figures are teaching estimates, not a survey. */
 import {at,rackRow,rackStandard,floorRows,type Board,type Cable,type Device,type Rack,type Site,type SiteZone,type SiteKind} from '../board.ts';
+import {r1} from '../shared/num.ts';
 import {deviceRole,type Role} from '../roles.ts';
 import {readDc,slotOfRack,routeTrunk} from '../dc/model.ts';
 
@@ -52,7 +53,7 @@ export const TIA_PERMANENT_LINK_M=90,TIA_CORDS_M=10,TIA_CHANNEL_M=100;
 /** Default outside-plant route length when site geometry is absent (assumption, by environment). */
 export const DEFAULT_OSP_M:Record<Environment,number>={home:1500,office:2500,campus:4000,datacenter:8000};
 
-const r1=(n:number)=>Math.round(n*10)/10;
+
 function h01(s:string){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0)/4294967296;}
 
 /** Internet/WAN boundary (same rule as src/world/sites.ts isWanNode; local so this module stays dependency-light). */

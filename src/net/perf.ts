@@ -3,13 +3,12 @@
    effects it does not model on its own: Wi-Fi airtime, firewall/NAT throughput and session limits, TCP window vs RTT
    (bandwidth-delay product), MTU/fragmentation and PMTUD black holes, shallow-buffer microbursts. */
 import {convergenceOf,type ConvItem} from './convergence.ts';
+import {specOf} from './phys.ts';
 import type {Board,Device} from '../board.ts';
 import {simulateTraffic,defaultFlows,type Flow,type FlowResult} from './traffic.ts';
-import {buildCtx,isHostDev} from './topology.ts';
+import {buildCtx} from './topology.ts';
 import {tunnelFor} from './traffic.ts';
 const hostIp=(b:Board,id:string)=>{const d=b.devices.find(x=>x.id===id);return d?.net?.host?.ip??d?.net?.lease?.ip??(isIpLike(id)?id:undefined);};const isIpLike=(s:string)=>/^\d+\.\d+\.\d+\.\d+$/.test(s);
-import {SPECS} from '../specs/data.ts';
-import type {DeviceSpec} from '../specs/types.ts';
 import {faultOn,faultsOf,liveFaults,symptomOf} from './faults.ts';
 import {limitsOf} from './limits.ts';
 import {applyQos,type QosCounter} from './qos.ts';
@@ -19,7 +18,7 @@ export type PerfFactor='QoS policing'|'QoS queueing'|'under investigation'|'unre
 export type PerfFlow={/** cold caches: ARP resolutions on the path and the extra time to the first delivered packet (IOS routers drop the packet that triggers ARP; a lost TCP SYN waits the 1 s initial RTO) */coldStart:{arps:number;droppedAtRouters:number;firstPacketMs:number};id:string;src:string;dst:string;app?:string;throughputMbps:number;offeredMbps:number;latencyMs:number;rttMs:number;jitterMs:number;lossPct:number;limit:{factor:PerfFactor;detail:string};suggestions:string[]};
 export type PerfReport={/** MQC counters per interface / direction / class (1-second rates) */qos?:QosCounter[];/** failover time of each redundancy mechanism (hello/hold, dead interval, heartbeat, reload-delay) */convergence:ConvItem[];flows:PerfFlow[];summary:{flows:number;limited:Record<string,number>;worst?:{id:string;factor:PerfFactor;throughputMbps:number}};notes:string[]};
 
-const specOf=(d:Device):DeviceSpec|undefined=>{try{return (SPECS as Record<string,DeviceSpec>)[String(d.reference??d.modelKey??'')];}catch{return undefined;}};
+
 const isInet=(d:Device)=>/\b(isp|internet)\b/i.test(d.name);
 const WAN_RTT_MS=20; // typical metro → internet service RTT added when a flow leaves through the provider
 const r3=(x:number)=>Math.round(x*1000)/1000;

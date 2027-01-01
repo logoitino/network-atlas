@@ -1,6 +1,7 @@
 /* Draws the "working on" links: an accent ring and a tag above each device an open panel acts on, kept clipped to the
    map, plus the matching chip that sits in each panel's header. Hovering either side lights up the other. */
 import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
+import {cssEsc as esc} from '../shared/text.ts';
 import {LINK_INFO,linkSentence,linksByDevice,type WorkLink} from './workLinks.ts';
 import './work-links.css';
 
@@ -8,7 +9,7 @@ let hot:string|null=null;const subs=new Set<()=>void>();
 export function setHotLink(id:string|null){if(hot===id)return;hot=id;for(const f of subs)f();}
 const useHot=()=>useSyncExternalStore(f=>{subs.add(f);return()=>{subs.delete(f);};},()=>hot,()=>hot);
 
-const esc=(s:string)=>typeof CSS!=='undefined'&&CSS.escape?CSS.escape(s):s.replace(/"/g,'\\"');
+
 /** The device's drawing on whichever map is showing (2D map, Diagram). */
 export function deviceEl(id:string):Element|null{
  return document.querySelector(`svg.builder-diagram [data-device="${esc(id)}"] > [role=button]`)??document.querySelector(`svg.diagram-svg [data-dev="${esc(id)}"]`);

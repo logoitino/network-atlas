@@ -3,8 +3,10 @@
    budgets from src/dc/catalog.ts where it has them. Anything not in a standard or the catalogue is marked
    `assumption`. Teaching values — not a certification test. */
 import {at,type Board,type Cable,type Device} from '../board.ts';
+import {reachFor as fibreReachM} from '../dc/catalog.ts';
+import {r1,r2} from '../shared/num.ts';
 import {CABLE_TYPES,cableLegRate,portOptic,type CableType} from '../cabling.ts';
-import {FIBRE_REACH,FIBRES,LOSS_DEFAULTS,OPTICS,opticForSim,opticReach,type FibreType,type OpticSpec} from '../dc/catalog.ts';
+import {FIBRES,LOSS_DEFAULTS,OPTICS,opticForSim,opticReach,type FibreType,type OpticSpec} from '../dc/catalog.ts';
 import {portMaxRate,portStat,poePort,boardCopperRate} from '../portTelemetry.ts';
 import {linkDetail} from '../hardware.ts';
 import {QSFP_OPTICS,isQsfpOptic,qsaInner,spanAmplified} from '../optics.ts';
@@ -16,7 +18,7 @@ export type Verdict='pass'|'warn'|'fail'|'unknown';
 export const MEDIUM_LABEL:Record<Medium,string>={cat5e:'Cat5e U/UTP',cat6:'Cat6 U/UTP',cat6a:'Cat6A F/UTP',cat8:'Cat8 S/FTP',dac:'Passive DAC twinax',aec:'Active electrical cable',aoc:'Active optical cable',om3:'OM3 multimode',om4:'OM4 multimode',om5:'OM5 multimode',os2:'OS2 single-mode',stack:'Stacking cable',wifi:'Wi-Fi radio'};
 /** Category bandwidth (MHz) for the copper insertion-loss note. */
 export const COPPER_MHZ:Partial<Record<Medium,number>>={cat5e:100,cat6:250,cat6a:500,cat8:2000};
-const r1=(n:number)=>Math.round(n*10)/10,r2=(n:number)=>Math.round(n*100)/100;
+
 
 // ─────────────────────────────── reach by medium & speed
 export type ReachCheck={standard:string;medium:Medium;speedMbps:number;limitM:number;lengthM:number;pct:number;verdict:Verdict;note:string;assumption?:string};
@@ -41,7 +43,7 @@ export function attachReach(m:Medium,mbps:number):{reachM:number;warnM:number;no
  return {reachM:0,warnM:0,note:''};
 }
 /** Reach of a fibre standard on a fibre type (IEEE engineered link lengths from the catalogue). */
-export function fibreReachM(standard:string,fibre:FibreType):number|undefined{return FIBRE_REACH.find(r=>r.standard===standard&&r.fibre===fibre)?.reachM;}
+export {fibreReachM};
 
 function verdictFor(len:number,limit:number,warnM?:number):Verdict{if(!limit)return 'fail';if(len<=limit)return 'pass';if(warnM&&len<=warnM)return 'warn';return 'fail';}
 /** Reach check for a medium at a speed (optic given for fibre). */
@@ -61,8 +63,6 @@ export function reachCheck(m:Medium,speedMbps:number,lengthM:number,optic?:Optic
  return {...base,standard:'802.11',limitM:0,pct:0,verdict:'unknown',note:'Radio link.'};
 }
 
-// ─────────────────────────────── optical power budget
-export const ATTENUATION_DB_PER_KM:Record<number,number>={850:3.0,1270:0.4,1310:0.4,1311:0.4,1490:0.3,1550:0.25};
 export const dbPerKm=(fibre:FibreType,nm:number)=>FIBRES[fibre].mode==='multi'?3.0:nm>=1500?0.25:nm>=1450?0.3:0.4;
 export const CONNECTOR_DB=LOSS_DEFAULTS.connectorDb,CONNECTOR_MAX_DB=0.75,MPO_DB=LOSS_DEFAULTS.mpoConnectorDb,MPO_LOW_DB=0.35,SPLICE_DB=LOSS_DEFAULTS.spliceDb;
 export const SPLITTER_DB:Record<number,number>={2:3.7,4:7.3,8:10.5,16:13.8,32:17.5,64:21.0};

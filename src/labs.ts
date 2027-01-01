@@ -4,7 +4,7 @@ import type {PlaceId} from './places/types.ts';
 import {parseBoard,deviceUnits,type Board,type Device} from './board.ts';
 import {seatCabledOptics} from './opticsSeat.ts';
 import {powerProfile,rackPower} from './power.ts';
-import {plugService,serviceTypesFor,servicePorts,syncPowerFeeds,isPdu,PDU_MODELS} from './service.ts';
+import {plugService,serviceTypesFor,servicePorts,syncPowerFeeds,isPdu} from './service.ts';
 import {campusPreset,metaPodPreset,gb300Nvl72Preset,gb300Nvl72PodPreset,rackColumns} from './presets.ts';
 import {ccieEiPreset} from './cciePreset.ts';
 import {planScenario} from './planner/index.ts';

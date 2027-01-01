@@ -3,6 +3,8 @@
    cross-connects, commissioning L1–L5, Tier gaps, open issues) plus the machine-readable parts as CSV / Markdown.
    Pure: returns a { filename → text } map; the caller zips or downloads it. */
 import type {Board} from '../board.ts';
+import {escHtml as esc} from '../shared/text.ts';
+import {r1} from '../shared/num.ts';
 import {CABINETS,COOLING_TYPES,TIERS,TOPOLOGIES,UPS_UNITS} from './catalog.ts';
 import {allSlots,calc,dcSite,readDc} from './model.ts';
 import {cableSchedule,crossConnects,siteSpaces,spaces,SPACE_ROLES,tia606} from './structured.ts';
@@ -12,10 +14,10 @@ import {commissioning} from './bringup.ts';
 import {dcSummary} from './summary.ts';
 
 export type DesignPackage={files:Record<string,string>;title:string};
-const esc=(s:unknown)=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]!));
+
 const csvCell=(v:unknown)=>{const s=String(v??'');return /[",\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s;};
 const csv=(cols:string[],rows:unknown[][])=>[cols.map(csvCell).join(','),...rows.map(r=>r.map(csvCell).join(','))].join('\n')+'\n';
-const r1=(v:number)=>Math.round(v*10)/10;
+
 
 export function designPackage(board:Board,siteId:string):DesignPackage|undefined{
  const site=dcSite(board,siteId),m=readDc(site),c=site?calc(board,site):undefined;if(!site||!m||!c)return;

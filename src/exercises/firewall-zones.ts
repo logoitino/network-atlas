@@ -1,5 +1,5 @@
 import type {Exercise} from './types.ts';
-import {board,dev,wire,pass,fail,problems,net,reach,type ExerciseModule} from './kit.ts';
+import {board,dev,wire,problems,net,reach,type ExerciseModule} from './kit.ts';
 
 const M24='255.255.255.0';
 type FwModel={zones?:Record<string,{members:string[]}>;policies?:{name:string;from:string[];to:string[];action:string;disabled?:boolean}[]};

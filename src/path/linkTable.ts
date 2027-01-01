@@ -1,7 +1,7 @@
 /* Whole-board "Lengths & reach" schedule: every cable with its length, speed, reach use and optical / PoE margin,
    plus CSV export. Pure data here; the React table is LinkTable.tsx. */
 import {at,type Board} from '../board.ts';
-import {CABLE_TYPES,cableLabel} from '../cabling.ts';
+import {CABLE_TYPES} from '../cabling.ts';
 import {withBoardCache} from '../hardware.ts';
 import {portLabel} from './portNames.ts';
 import {cableDescription} from './describe.ts';

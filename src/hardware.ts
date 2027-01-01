@@ -1,7 +1,7 @@
 import {MODULE_BAYS,bayCard} from './panels.ts';
 import {portTitle} from './portNames.ts';
 import {cableLength as routeLength} from './path/lengths.ts';
-import {psuSpec,psuSpec as psuSpecOf,defaultPsuPid} from './psuSpec.ts';
+import {psuSpec as psuSpecOf,defaultPsuPid} from './psuSpec.ts';
 import type {Board,Cable,Device,Endpoint,Kind} from './board.ts';
 import {at} from './board.ts';
 import {cableLabel,cableLegRate,inspectCableCompatibility,portOptic} from './cabling.ts';

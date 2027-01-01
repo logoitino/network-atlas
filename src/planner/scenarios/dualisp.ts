@@ -247,4 +247,3 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  void req;
  return dr;
 }
-export const DUAL_ISP_DEVICES=['ISP-1','ISP-2','R1','R2','D-SW1','D-SW2','A-SW1','A-SW2','A-SW3','A-SW4','PC1','PC2','PC3','PC4','PC5','Server'] as const;

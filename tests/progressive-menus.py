@@ -59,7 +59,7 @@ def main():
         expect(pg.locator('.plans')).to_be_visible()
         expect(pg.locator('main.builder h1')).to_have_text('Plans')
         expect(nav.get_by_role('button', name='Project Studio', exact=True)).to_have_attribute('aria-pressed', 'true')
-        pg.locator('.pl-studio-back').click()
+        pg.get_by_role('group', name='Studio workspace').get_by_role('button', name='Studio', exact=True).click()
         expect(pg.get_by_role('main', name='Project Studio')).to_be_visible()
         nav.get_by_role('button', name='Network Builder', exact=True).click()
         expect(pg.locator('main.builder h1')).to_have_text('Network Builder')

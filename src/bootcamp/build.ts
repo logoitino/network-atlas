@@ -56,12 +56,6 @@ export const bootcampDevId=(trackId:BootcampTrackId,slug:string)=>`bc-${trackId}
 /** Learner-configurable network devices on the bootcamp rack (ISP & endpoints are pre-staged). */
 export const isBootcampLearnerDevice=(d:Device)=>d.name!=='ISP'&&(d.kind==='router'||d.kind==='switch'||d.kind==='firewall');
 
-/** Factory-blank copy of a learner device (preserving hardware, rack, position & optics; never sets portProfiles on non-switches). */
-export function blankBootcampDevice(d:Device):Device{
- const {portProfiles:_pp,...rest}=structuredClone(d);
- const baseNet:NetConfig=d.kind==='router'||d.kind==='firewall'?{ipRouting:true}:{};
- return {...rest,...(d.kind==='switch'?{portProfiles:{}}:{}) ,net:baseNet};
-}
 
 /** Rewrite random Kit IDs into deterministic `bc-<trackId>-<slug>` IDs so stage comparisons, reloads and Jump-to-module always line up. */
 function stabilizeIds(trackId:BootcampTrackId,b:Board,slugById:Map<string,string>,rackSlugById:Map<string,string>):Board{

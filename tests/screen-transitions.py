@@ -30,7 +30,7 @@ with sync_playwright() as p:
     assert vt() == n0 + 1, f'expected 1 view transition to Project Studio, got {vt() - n0}'
 
     # 2. From Project Studio Design step -> click a protocol Skill Drill button (Builder was unmounted!)
-    page.get_by_role('button', name='Design it →', exact=True).click()
+    page.get_by_role('button', name='Design →', exact=True).click()
     expect(page.locator('.st-drills')).to_be_visible(timeout=8000)
     page.locator('.st-drills button').first.click()
     expect(page.locator('.drill-studio')).to_be_visible(timeout=10000)

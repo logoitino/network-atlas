@@ -22,7 +22,6 @@ function eligible(o:T.Object3D,root:T.Object3D,cross=false):o is T.Mesh{
 /** LOD tier of a part by its world-space bounding radius: 2 = small (jack, LED, screw, latch), 1 = medium (drive carrier,
     PSU face, module plate), 0 = body. Merged meshes carry their tier. */
 export function lodTier(o:T.Mesh):0|1|2|3{if(o.userData.lodTier!==undefined)return o.userData.lodTier;const g=o.geometry;if(!g.boundingSphere)g.computeBoundingSphere();const r=g.boundingSphere!.radius*o.matrixWorld.getMaxScaleOnAxis();return r<DETAIL_R?2:r<MEDIUM_R?1:0;}
-export const isDetail=(o:T.Mesh)=>lodTier(o)>0;
 export function unbatch(root:T.Object3D){
  const old:T.Object3D[]=[];root.traverse(o=>{if(o.name===BATCH)old.push(o);else if(o.userData?.batched){o.visible=true;delete o.userData.batched;}});
  for(const o of old){o.removeFromParent();(o as T.Mesh).geometry.dispose();}
@@ -107,8 +106,6 @@ export function pickIndexed(ray:T.Raycaster,roots:readonly T.Object3D[]):T.Inter
  for(const {r,d} of cand){if(d>best)break;const h=ray.intersectObject(r,true);if(h.length){out.push(...h);best=Math.min(best,h[0].distance);}}
  return out.sort((a,b)=>a.distance-b.distance);
 }
-/** Forget cached pick boxes (call after a device's geometry changes size, e.g. a part pulled out). */
-export const resetPickBox=(r:T.Object3D)=>{delete r.userData.pickBox;};
 /** World AABB of a root from its cached local box (cheap: 8 corners). */
 export function worldBox(r:T.Object3D,out=new T.Box3()):T.Box3{return out.copy(localBox(r)).applyMatrix4(r.matrixWorld);}
 /** Static rack scenes: merge cable jackets (per jacket look) and their TIA-606 end flags into a few draws. Originals

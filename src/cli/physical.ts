@@ -1,6 +1,7 @@
 /* Physical layer data for every CLI: environment (PSUs, fans, temperatures, airflow), transceiver DOM from the
    path optical budget, TDR from the cable length, PoE, error counters, alarms. Renderers per vendor live in phys-show.ts. */
 import {at,ports,portMedium,type Board,type Cable,type Device} from '../board.ts';
+import {r1,r2} from '../shared/num.ts';
 import {hwStatus} from '../anatomy.ts';
 import {portOptic,portTransceiverLabel,linkDetail} from '../hardware.ts';
 import {seatedOptic} from './opticinfo.ts';
@@ -15,7 +16,7 @@ import {serialOf} from './common.ts';
 import {neededAirflow,airflowOptions} from '../psuSpec.ts';
 import type {NetConfig} from '../net/types.ts';
 
-const r1=(x:number)=>Math.round(x*10)/10,r2=(x:number)=>Math.round(x*100)/100;
+
 const frac=(s:string)=>(hash(s)%1000)/1000;
 export const cableAt=(b:Board,id:string,p:string):Cable|undefined=>b.cables.find(c=>(c.a.device===id&&c.a.port===p)||(c.b.device===id&&c.b.port===p));
 

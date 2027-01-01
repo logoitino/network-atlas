@@ -1,4 +1,5 @@
 import {useEffect,useId,useRef,useState} from 'react';
+import {slugOr} from '../../shared/text.ts';
 import {copyText} from '../clipboard.ts';
 import {
  addWorkEntry,
@@ -55,17 +56,16 @@ type Props={
  onChange:(p:LogisticsPlan)=>void;
  materials:readonly LogisticsMaterial[];
  view:'materials'|'build';
- onGoBuild?:()=>void;
 }&ExportCallbacks;
 
 const qty=(value:number|null)=>value===null?'—':formatReceivingQuantity(value);
-const slugify=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'project';
+const slugify=(s:string)=>slugOr(s,'project');
 
 function hostOf(url:string):string{
  try{return new URL(url).hostname.replace(/^www\./,'');}catch{return 'Product link';}
 }
 
-export function ConstructionLogistics({plan,onChange,materials,view,onGoBuild,projectName,scaleLabel,vendorLabel,estimateCtx,onDownloadText,onDownloadBytes}:Props){
+export function ConstructionLogistics({plan,onChange,materials,view,projectName,scaleLabel,vendorLabel,estimateCtx,onDownloadText,onDownloadBytes}:Props){
  const titleId=useId(),estId=useId();
  const [recvFilter,setRecvFilter]=useState<'all'|'short'|'unordered'|'linked'>('all');
  if(view==='build')return <WorkRegister titleId={titleId} plan={plan} onChange={onChange} materials={materials}/>;
@@ -104,7 +104,6 @@ export function ConstructionLogistics({plan,onChange,materials,view,onGoBuild,pr
     <div className="st-logistics-head-actions">
      {rows.some(r=>r.planned!==null&&r.ordered===null)&&<button type="button" className="ghost" onClick={()=>onChange(markAllOrderedAsPlanned(plan,materials))}>Order all planned</button>}
      {rows.some(r=>(r.ordered??r.planned)!==null&&r.received===null)&&<button type="button" className="ghost" onClick={()=>onChange(markOrderedAsReceived(plan,materials))}>Receive all ordered</button>}
-     {onGoBuild&&<button type="button" onClick={onGoBuild}>Go to Build register</button>}
     </div>
    </header>
    {rows.length===0?<p className="st-logistics-empty">No material lines to track yet.</p>:<>
@@ -212,8 +211,14 @@ function ProjectEstimator({titleId,plan,onChange,materials,projectName='New proj
     <button type="button" className="primary" onClick={()=>{setAdding(v=>!v);setCErr('');}} aria-expanded={adding}>{adding?'Close custom form':'+ Add product / cost line'}</button>
     {onDownloadBytes&&<button type="button" onClick={exportPdf}>Export PDF (.pdf)</button>}
     {onDownloadText&&<button type="button" onClick={exportCsv}>Export Estimate CSV (.csv)</button>}
+    {onDownloadText&&<button type="button" onClick={exportTsvFile}>Export TSV (.tsv)</button>}
+    <button type="button" className="ghost" onClick={()=>{void copyTsv();}}>{tsvStatus==='copied'?'Copied for Sheets / Excel ✓':'Copy table for Sheets / Excel'}</button>
    </div>
   </header>
+  {tsvStatus==='manual'&&<div className="st-field-copy">
+   <p>Clipboard access is restricted in this viewer — press Ctrl/⌘+C to copy the selected tab-separated table straight into Google Sheets or Excel.</p>
+   <textarea ref={tsvAreaRef} readOnly aria-label="Tab-separated estimate table" rows={5} onFocus={e=>e.currentTarget.select()} value={estimateTsv(plan,materials,{projectName,...(estimateCtx??{})})}/>
+  </div>}
 
   <div className="st-est-kpis" role="group" aria-label="Estimate totals">
    <div className="st-est-kpi primary">
@@ -340,16 +345,6 @@ function ProjectEstimator({titleId,plan,onChange,materials,projectName='New proj
    />)}
   </ul>
 
-  <div className="st-est-toolbar" role="group" aria-label="Export estimate formats">
-   {onDownloadBytes&&<button type="button" className="primary" onClick={exportPdf}>Download PDF Quote / Report (.pdf)</button>}
-   {onDownloadText&&<button type="button" onClick={exportCsv}>Download CSV (.csv)</button>}
-   {onDownloadText&&<button type="button" onClick={exportTsvFile}>Download TSV (.tsv)</button>}
-   <button type="button" className="ghost" onClick={()=>{void copyTsv();}}>{tsvStatus==='copied'?'Copied for Sheets / Excel ✓':'Copy table for Sheets / Excel'}</button>
-  </div>
-  {tsvStatus==='manual'&&<div className="st-field-copy">
-   <p>Clipboard access is restricted in this viewer — press Ctrl/⌘+C to copy the selected tab-separated table straight into Google Sheets or Excel.</p>
-   <textarea ref={tsvAreaRef} readOnly aria-label="Tab-separated estimate table" rows={5} onFocus={e=>e.currentTarget.select()} value={estimateTsv(plan,materials,{projectName,...(estimateCtx??{})})}/>
-  </div>}
  </section>;
 }
 

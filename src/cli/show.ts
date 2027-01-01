@@ -1,16 +1,15 @@
 /* Show-command renderers shared by IOS-XE, NX-OS and EOS flavours. Pure: (board, device, runtime) → text. */
-import {seatedOptic} from './opticinfo.ts';
 import {cdpCapabilityLetters} from '../net/portDetail.ts';
 import {vlanDatabase,stpIsMst,stpPriority} from '../net/topology.ts';
 import {stpModeOf,stpModeName} from '../net/stpMode.ts';
 import {runningImage,shortVer} from './firmware.ts';
-import {specFor,showInventoryLines} from '../specs/index.ts';
-import {carrier,medium,type Board,type Device} from '../board.ts';
+import {specFor} from '../specs/index.ts';
+import {carrier,type Board,type Device} from '../board.ts';
 import {portOptic,portTransceiverLabel,psuPair,hasDualPsu} from '../hardware.ts';
 import {portProfile} from '../switching.ts';
 import {portStat,fmtMac,macFor,deviceHealth,hash} from '../portTelemetry.ts';
 import type {NetRuntime,RouteEntry,IpBriefRow,ArpEntry,MacEntry} from '../net/types.ts';
-import {resolveIf,cliName,longIf,extOf,flavorOf,hostLabel,pidOf,serialOf,uptimeOf,mask2len,netOf,classfulLen,len2mask,isIp,inSubnet,ip2n,n2ip,maskToWild,cableOn,linkUp,at,curBoard,type NetExt} from './common.ts';
+import {resolveIf,cliName,longIf,extOf,flavorOf,hostLabel,pidOf,serialOf,uptimeOf,mask2len,netOf,classfulLen,len2mask,inSubnet,ip2n,n2ip,cableOn,linkUp,at,curBoard,type NetExt} from './common.ts';
 import {portMedium} from '../board.ts';
 import {panelSpec} from '../panels.ts';
 import {orderedPorts as ports} from './common.ts';
@@ -315,13 +314,6 @@ export function showVersion(b:Board,d:Device):string{
   ...(isSw?['Switch Ports Model              SW Version        SW Image              Mode   ','------ ----- -----              ----------        ----------            ----   ',`*    1 ${String(nPorts).padEnd(5)} ${pid.padEnd(18)} ${fw?.version??'17.12.04'}         CAT9K_IOSXE           INSTALL`,'']:[]),
   `Configuration register is 0x102`].join('\n');
 }
-export function showInventory(b:Board,d:Device):string{
- if(specFor(d))return showInventoryLines(b,d,p=>longIf(d,p)).join('\n');
- const pid=pidOf(d),out=[`NAME: "${d.kind==='switch'?'Switch 1':'Chassis'}", DESCR: "${pid} chassis"`,`PID: ${pid.padEnd(18)}, VID: V02  , SN: ${serialOf(d)}`,''];
- if(hasDualPsu(d.kind))psuPair(d).forEach((ok,i)=>{if(ok)out.push(`NAME: "Power Supply ${'AB'[i]}", DESCR: "${d.kind==='switch'?'Switch 1 - Power Supply '+'AB'[i]:'Power Supply Module '+i}"`,`PID: ${d.kind==='switch'?'PWR-C1-715WAC-P':'PWR-CH1-750WACR'}   , VID: V01  , SN: ${serialOf({...d,id:d.id+'psu'+i},'DCB')}`,'');});
- for(const p of ports(d))if(portMedium(d,p)==='fiber'){const o=portOptic(d,p);if(o==='empty')continue;const so=seatedOptic(d,p);out.push(`NAME: "${longIf(d,p)}", DESCR: "${so?so.descr:portTransceiverLabel(d,p)}"`,`PID: ${so?so.pn.padEnd(18):(o==='DAC'?'SFP-H25G-CU1M':o==='LR'?'SFP-10G-LR':'SFP-10G-SR')+'      '} , VID: V02  , SN: ${so?so.serial:serialOf({...d,id:d.id+p},'AVD')}`,'');}
- return out.join('\n');
-}
 export function showEnvironment(b:Board,d:Device):string{
  const [p1,p2]=psuPair(d),hl=deviceHealth(b,d);
  if(!hasDualPsu(d.kind))return 'Single integrated supply: OK\nPassive / internal cooling nominal';
@@ -331,7 +323,6 @@ export function showEnvironment(b:Board,d:Device):string{
   ...[p1,p2].map((ok,i)=>`1${'AB'[i]}  ${ok?'PWR-C1-715WAC-P   ':'Not Present       '}  ${ok?serialOf({...d,id:d.id+'psu'+i},'DCB'):'          '}  ${ok?'OK             ':'Not Present    '}  ${ok?'Good   ':'       '}  ${ok?'Good   ':'       '}  ${ok?715:''}`),
   ...(!p1||!p2?['','%PLATFORM_PM-6-MODULE_REMOVED: power supply redundancy lost (simulated)']:[])].join('\n');
 }
-export function wildOk(w:string){return isIp(w)&&maskToWild(n2ip(0xffffffff-ip2n(w)))===w;}
 export {cableOn,carrier};
 export type {NetExt};
 

@@ -2,6 +2,7 @@
    802.1X / MAB (RADIUS reachability, key, credentials, MAB entries, global switches) and multicast (RP, PIM on the RPF path).
    Each fault names the device / port, explains why, and carries a fix as intents plus a pure apply (the test oracle). */
 import type {Board,Device} from '../board.ts';
+import {edit} from './diagnose.ts';
 import type {GuideTarget} from '../learn/howto.ts';
 import {createNetRuntime} from './engine.ts';
 import {buildCtx,ifName} from './topology.ts';
@@ -14,7 +15,7 @@ type FixIntent={device:string;intent:string;params:Record<string,unknown>};
 export type ProtoFault={id:string;layer:'network'|'service'|'datalink';severity:'error'|'warning';title:string;why:{beginner:string;expert:string};evidence:string[];targets:GuideTarget[];
  fix?:{label:string;intents:FixIntent[];gui?:string[];apply?:(b:Board)=>Board}};
 const clone=(b:Board):Board=>structuredClone(b);
-const edit=(id:string,f:(d:Device)=>void)=>(b:Board):Board=>{const x=clone(b);const d=x.devices.find(y=>y.id===id);if(d)f(d);return x;};
+
 const tDev=(id:string):GuideTarget=>({kind:'device',deviceId:id});
 const tPort=(id:string,p:string):GuideTarget=>({kind:'port',deviceId:id,slot:p});
 /** exactly the configuration lines the fix types (the card shows what Type it sends) */

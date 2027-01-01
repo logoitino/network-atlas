@@ -4,6 +4,7 @@
    break an expectation that worked (diagnoseGoal), except intermittent ones, which are scheduled (periodic or under load).
    timeToIdentify replays the learner's evidence trail and finds the first item that pointed at each root cause. */
 import type {Board,Device,Cable} from '../board.ts';
+import {cablesOf} from './diagnose.ts';
 import {at} from '../board.ts';
 import {buildCtx,hostAddressOf,isHostDev,isL2Port,shortIf,ifName,isRouterDev} from './topology.ts';
 import {portProfile} from '../switching.ts';
@@ -33,7 +34,7 @@ const shuffle=<T,>(r:()=>number,xs:readonly T[]):T[]=>{const a=[...xs];for(let i
 const clone=(b:Board):Board=>structuredClone(b);
 const edit=(b:Board,id:string,f:(d:Device)=>void):Board=>{const x=clone(b);const d=x.devices.find(y=>y.id===id);if(d)f(d);return x;};
 const pn=(d:Device,p:string)=>{try{return shortIf(ifName(d,p));}catch{return p;}};
-const cablesOf=(b:Board,id:string)=>b.cables.filter(c=>c.a.device===id||c.b.device===id);
+
 const far=(c:Cable,id:string,p?:string)=>c.a.device===id&&(!p||c.a.port===p)?c.b:c.a;
 /** the switch port a host hangs off */
 function accessOf(b:Board,h:Device){for(const cb of cablesOf(b,h.id)){const o=far(cb,h.id);const sw=at(b,o.device);if(sw?.kind==='switch'&&isL2Port(sw,o.port))return {sw,port:o.port,hostPort:cb.a.device===h.id?cb.a.port:cb.b.port};}return undefined;}

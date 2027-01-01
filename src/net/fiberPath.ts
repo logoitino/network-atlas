@@ -34,8 +34,6 @@ export const LOSS_GRADES:Record<FiberGrade,{lcPair:number;mpoPairMm:number;mpoPa
  'tia-max':{lcPair:0.75,mpoPairMm:0.75,mpoPairSm:0.75,mmPerKm:3.0,smPerKm:1.0,source:'TIA-568.3-D component maxima (0.75 dB per mated pair; 3.0 dB/km MM @850 nm; 1.0 dB/km SM inside plant)'},
  'standard':{lcPair:0.3,mpoPairMm:0.5,mpoPairSm:0.75,mmPerKm:3.0,smPerKm:0.4,source:'vendor standard grade maxima (LC 0.3 dB, MPO MM 0.5 dB, MPO SM APC 0.75 dB)'},
  'low-loss':{lcPair:0.15,mpoPairMm:0.35,mpoPairSm:0.35,mmPerKm:3.0,smPerKm:0.4,source:'vendor low-loss grade (ultra-low-loss LC ≈ 0.15 dB, MPO/MTP Elite ≤ 0.35 dB)'}};
-/** kept for callers: the low-loss figures */
-export const LOSS={lcPair:0.15,mpoPair:0.35,mmPerKm:3.0,smPerKm:0.4};
 /** Board-wide design grade ("design to TIA max / vendor low-loss"), default low-loss. */
 export const gradeOf=(b:Board):FiberGrade=>((b as {fiberGrade?:FiberGrade}).fiberGrade)??'low-loss';
 /** IEEE 802.3 maximum channel insertion loss per PHY and fibre grade (allowance between the two module interfaces), with the

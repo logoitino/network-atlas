@@ -8,6 +8,7 @@
    Simulation, Path and the performance report agree. Probe metrics come from the topology: per-hop forwarding delay, the
    provider hop, WAN emulation on interfaces (`impair`), dead underlays / tunnels. All deterministic. */
 import type {Device} from '../board.ts';
+import {r1} from '../shared/num.ts';
 import type {RouteEntry,Sdwan,SdwanHealthCheck,SdwanMember,SdwanRule,SdwanSla,LinkImpair} from './types.ts';
 import {lookupRoute,ownerNear,flowHash,shortIf,type Ctx,type L3If} from './topology.ts';
 import {isIp,sameNet,maskLen} from './ip.ts';
@@ -19,7 +20,7 @@ export type MemberHealth={member:number;iface:string;alive:boolean;latencyMs:num
 export type CheckResult={name:string;server:string;members:(MemberHealth&{sla:{id:number;pass:boolean}[]})[]};
 export type Steer={route:RouteEntry;why:string;rule?:string;member?:number};
 
-const r1=(x:number)=>Math.round(x*10)/10;
+
 /** FNV's low bits barely change between similar keys: finalise before taking a modulus */
 const mix=(h:number)=>{h^=h>>>16;h=Math.imul(h,0x45d9f3b);h^=h>>>16;return h>>>0;};
 const WAN_ONE_WAY_MS=8; /* a probe that crosses a provider (ISP/internet) router: metro + transit, one way */

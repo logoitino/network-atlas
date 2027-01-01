@@ -1,5 +1,5 @@
 import type {Exercise} from './types.ts';
-import {board,dev,host,wire,pass,fail,problems,hostOut,type ExerciseModule} from './kit.ts';
+import {board,dev,wire,pass,fail,problems,hostOut,type ExerciseModule} from './kit.ts';
 import {runLiveCli,initialCli} from '../manage.ts';
 
 const M24='255.255.255.0',P30='255.255.255.252';

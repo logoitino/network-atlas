@@ -3,14 +3,14 @@
    Compatibility itself is not decided here: acceptsCable / plugCable (liveGuide.ts) and opticsForPort (hardware.ts) stay the
    single source, so the picker can never offer something the link engine refuses. */
 import {at,ports,CABLE_TYPES,type Board,type Cable,type CableType,type Device,type Endpoint} from './board.ts';
-import {BO_LEG,BREAKOUT,breakoutLegRate,cageClass,modulesPair,nextBreakoutLane,portOptic} from './cabling.ts';
+import {BO_LEG,BREAKOUT,cageClass,modulesPair,nextBreakoutLane,portOptic} from './cabling.ts';
 import {opticsForPort,type OpticKind} from './hardware.ts';
 import {acceptsCable,plugCable} from './liveGuide.ts';
 import {META_SLOTS,panelSpec} from './panels.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
 import {portTitle} from './portNames.ts';
 import {overPower} from './net/optlink.ts';
-import {CAGE_RATE,QSFP_OPTICS,SFP_OPTICS,isQsfpOptic,isSfpOptic,opticReachOn,qsaInner,type FibreKind,type SfpOptic,spanAmplified} from './optics.ts';
+import {CAGE_RATE,QSFP_OPTICS,SFP_OPTICS,isQsfpOptic,isSfpOptic,opticReachOn,type FibreKind,spanAmplified} from './optics.ts';
 import {defaultModule,opticType,typesForKind,type OpticType} from './opticsCatalog.ts';
 import {cableLength} from './path/lengths.ts';
 

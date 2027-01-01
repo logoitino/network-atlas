@@ -168,5 +168,4 @@ export function planSdwanBranch(req:PlanRequest):Draft{
  dr.probes.push({label:'HQ server answers on the hub loopback (the SLA target)',from:srv[0],to:'10.255.0.1',expect:'reach'});
  return dr;
 }
-export const SDWAN_DEVICES=['ISP-A','ISP-B','HQ-FW','HQ-CORE','HQ-SRV-1','HQ-SRV-2','BR1-FW','BR1-SW','BR1-PC-1','BR2-FW','BR2-SW','BR2-PC-1'] as const;
 void (null as unknown as CableType);

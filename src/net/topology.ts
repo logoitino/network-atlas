@@ -1,4 +1,5 @@
 import {patchPartner,ocsPartner} from '../panels.ts';
+import {hash64 as bigHash} from '../hardware.ts';
 import {portTitle,portDisplayName} from '../portNames.ts';
 import {cassetteInfo,isMpoAdapter,mpoPartner,remapLane,trunkType,evaluatePath,type FiberPathReport} from './fiberPath.ts';
 import {portUse} from '../portUse.ts';
@@ -365,7 +366,6 @@ function idx(b:Board):BoardIdx{let x=idxCache.get(b);if(x)return x;x={byEnd:new 
 /** Per link (first cable id): the cassette path evaluation (polarity, mated pairs, loss vs budget). */
 export const fiberReports=new Map<string,FiberPathReport>();
 let deadRuns=new Map<string,string>();
-function buildLinks(b:Board):Link[]{const g=buildLinksSteps(b);for(;;){const r=g.next();if(r.done)return r.value;}}
 function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
  fiberReports.clear();serialDown.clear();deadRuns=new Map();physOut=[];errDisPhys=new Set();
  const links:Link[]=[],seen=new Set<string>(),I=idx(b);
@@ -1627,7 +1627,7 @@ function fixRefs(c:Ctx,by:Map<string,Device>){const fix=(d:Device)=>by.get(d.id)
    without sites — the synthesized floor plan). A new revision rebuilds only the components whose key changed and merges the rest.
    Boards with VXLAN or VPN (cross-component control planes) and small boards take the full build. */
 const COMP_MEMO=new Map<string,{cx:Ctx;devs:Device[]}>(),TP_MEMO=new Map<string,PhysIssue[]>();
-const bigHash=(s:string)=>{let h1=0x811c9dc5,h2=0x9e3779b1;for(let i=0;i<s.length;i++){const ch=s.charCodeAt(i);h1=Math.imul(h1^ch,16777619);h2=Math.imul(h2^ch,2246822519);h2^=h2>>>15;}return (h1>>>0).toString(36)+'.'+(h2>>>0).toString(36)+'.'+s.length;};
+
 export const componentStats={built:0,reused:0,components:0};
 function* buildByComponents(b:Board,sig:string):Generator<string,Ctx|undefined,void>{
  if(!INCR||ISOLATED||NOMEMO||b.devices.length<200)return; /* small boards: one full build is cheaper than per-component bookkeeping */

@@ -6,7 +6,7 @@ import type {Board,Device} from '../board.ts';
 import {at} from '../board.ts';
 import type {Acl,AclRule} from './types.ts';
 import {buildCtx,ospfArea,isPassive,ospfCostOf,ospfHelloDead,ospfP2pCfg,shortIf,ifName,type Ctx,type L3If} from './topology.ts';
-import {isIp,ip2n,netOf,wildcardMatch,maskLen} from './ip.ts';
+import {isIp,ip2n,wildcardMatch,maskLen} from './ip.ts';
 
 export type AclPkt={src:string;dst:string;proto:'icmp'|'tcp'|'udp';dport?:number};
 const addrMatch=(ip:string,spec:string|undefined,wild:string|undefined,standard:boolean)=>{
@@ -67,5 +67,4 @@ export type BgpNeighborRow={peer:string;remoteAs:number;state:'Established'|'Act
 export const bgpUpSince=(d:Device|undefined,peer:string)=>{if(!d)return 0;const u=uptimeOf(d);const boot=u.days*86400+u.h*3600+u.m*60;return Math.max(0,boot-45-(hash(d.id+'|'+peer)%40));};
 export function bgpNeighbors(board:Board,device:string,upDown:(peer:string,up:boolean)=>number=(peer,up)=>up?bgpUpSince(board.devices.find(x=>x.id===device),peer):0):BgpNeighborRow[]{const c:Ctx=buildCtx(board);
  return (c.bgpInfo.get(device)??[]).map(n=>{const up=upDown(n.peer,n.state==='Established');const est=n.state==='Established';const ka=Math.floor(up/60);return {...n,upDownS:up,msgRcvd:est?2+ka+n.pfxRcd+1:0,msgSent:est?2+ka+n.pfxSent+1:0};});}
-export const prefixOf=(ip:string,mask:string)=>`${netOf(ip,mask)}/${maskLen(mask)}`;
 export type {Device};

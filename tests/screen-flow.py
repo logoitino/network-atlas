@@ -76,7 +76,7 @@ def run_flow(browser, sandbox=False):
     # 3. Hop to Project Studio -> advance step -> Back -> Back -> confirm Diagram + CLI intact!
     nav.get_by_role('button', name='Project Studio', exact=True).click()
     expect(pg.locator('main.studio')).to_be_visible()
-    pg.get_by_role('button', name='Design it →', exact=True).click()
+    pg.get_by_role('button', name='Design →', exact=True).click()
     expect(pg.locator('.st-drills')).to_be_visible()
     if not sandbox:
         meta = page.evaluate('window.__atlasViewChanges')

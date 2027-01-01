@@ -3,6 +3,7 @@
    firewall state → Device.net.hostFirewall (tool 'windows'; Windows' default profile blocks unsolicited inbound),
    VLAN tag → net.host.vlanTag, NIC team → net.hostExtra.bond. */
 import type {Board,Device} from './board.ts';
+import {maskOfLen as maskOf} from './shared/num.ts';
 import type {NetRuntime,SimEvent} from './net/types.ts';
 import {ports} from './board.ts';
 import {setFw,hostFw,type FwRule} from './hostFirewall.ts';
@@ -10,7 +11,7 @@ type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Out={board:Board;output:string;events?:SimEvent[]};type Exec=(b:Board,line:string)=>Out;
 const devOf=(b:Board,d:Device)=>b.devices.find(x=>x.id===d.id)??d;
 const mut=(b:Board,d:Device,fn:(n:Any)=>void):Board=>({...b,devices:b.devices.map(x=>{if(x.id!==d.id)return x;const n=structuredClone(x.net??{}) as Any;fn(n);return {...x,net:n};})});
-const maskOf=(len:number)=>[0,1,2,3].map(i=>{const bits=Math.max(0,Math.min(8,len-8*i));return (0xff<<(8-bits))&0xff;}).join('.');
+
 const nicNames=(d:Device)=>ports(d).filter(p=>!/^(Mg|Con|Wl)/i.test(p)).map((_,i)=>i===0?'Ethernet':`Ethernet ${i+1}`);
 /** parse `-Name value` / `-Switch` PowerShell parameters (case-insensitive names; quoted values; comma lists kept) */
 function params(s:string):Record<string,string>{const P:Record<string,string>={};const item=`(?:"[^"]*"|'[^']*'|@\\([^)]*\\)|[^\\s,"']+)`;const re=new RegExp(`(?:^|\\s)-(\\w+)(?:\\s+(?!-[A-Za-z])(${item}(?:\\s*,\\s*${item})*))?`,'g');let m:RegExpExecArray|null;

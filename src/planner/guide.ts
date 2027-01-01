@@ -11,7 +11,7 @@ import {runLiveCli,consoleStartCli} from '../manage.ts';
 import {runHostCommand} from '../hostShell.ts';
 import {runningConfig} from '../cli/ios.ts';
 import {junosSet} from '../cli/junos.ts';
-import {cliName,flavorOf,ip2n,longIf,mask2len,n2ip,serverIfName} from '../cli/common.ts';
+import {cliName,flavorOf,longIf,mask2len,serverIfName} from '../cli/common.ts';
 import {portDisplayName} from '../portNames.ts';
 import {needsSetup} from '../cli/boot.ts';
 import {ifName,wifiAssociations} from '../net/topology.ts';

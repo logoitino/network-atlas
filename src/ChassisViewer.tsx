@@ -16,10 +16,10 @@ import {silhouetteGlow,renderGlows} from './motion/glow';
 import * as T from 'three';
 import {RigControls} from './rigControls';
 import {applyDisassembly,applyPortLive,disposeGroup,inspectMesh,meshUsesPanel,panelAssemblies,panelFanCount,panelInspectAnchors,type PanelAnchor} from './chassis';
-import {deviceModelLabel,internalAssemblies,realPortName,references,type Reference} from './references';
+import {deviceModelLabel,internalAssemblies,realPortName,references} from './references';
 import {physicalPortPositions} from './physicalPorts';
 import {equipmentCategories} from './tool-categories';
-import {at,cableLabel,catalog,carrier,ports,type Board,type Device} from './board';
+import {at,cableLabel,carrier,ports,type Board,type Device} from './board';
 import {hardwareCoach,hasDualPsu,portOptic,psuPair,transceivers,opticsForPort,type OpticKind,psuBays} from './hardware';
 const cableAtPort=(b:Board,d:Device,p:string)=>b.cables.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p));
 

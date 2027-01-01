@@ -115,4 +115,3 @@ export function planDrPair(req:PlanRequest):Draft{
 }
 /** rack names stay short: the rack list is a label grammar, not prose */
 const ec=(s:string)=>s.slice(0,40);
-export const DR_DEVICES=['ISP / Internet','PRI-RTR','PRI-FW','PRI-SW','PRI-APP-1','PRI-DB-1','PRI-DNS','DR-RTR','DR-FW','DR-SW','DR-APP-1','DR-DB-1'] as const;

@@ -4,10 +4,11 @@
    list (the cable stays in hand; Esc again puts it down). Pointing at a row lights that port on the
    map so the list and the drawing always agree. */
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {cssEsc as esc} from '../shared/text.ts';
 import {chooserPrompt,filterChoices,type PortChoices} from '../cablePortChoices.ts';
 import './port-chooser.css';
 
-const esc=(s:string)=>typeof CSS!=='undefined'&&CSS.escape?CSS.escape(s):s.replace(/"/g,'\\"');
+
 const lightPort=(device:string,port:string|null)=>{
  for(const e of document.querySelectorAll('.chooser-hot'))e.classList.remove('chooser-hot');
  if(port)document.querySelector(`svg.builder-diagram [data-port="${esc(device)}:${esc(port)}"]`)?.classList.add('chooser-hot');

@@ -8,7 +8,6 @@ import {ipsecOf,wgOf,wgMatch} from './vpn.ts';
 import {liveFaults,catalogEntry,clearFault,detectFor,symptomOf,symptomChecks,hiddenGiveaway} from './faults.ts';
 import {deviceRole,ROLE_STYLE} from '../roles.ts';
 import {mgmtOf} from './mgmt.ts';
-import {cliAccess} from '../cli/appliance.ts';
 import {flavorOf} from '../cli/common.ts';
 import {at,ports,cableTypesForPair} from '../board.ts';
 import {deviceOnline,linkDetail} from '../hardware.ts';
@@ -37,12 +36,12 @@ export type Diagnosis={findings:Finding[];score:number;summary:string};
 
 const clone=(b:Board):Board=>JSON.parse(JSON.stringify(b));
 /** Pure board edit helper: clone, mutate one device's config, return the clone. */
-const edit=(id:string,fn:(d:Device,b:Board)=>void)=>(b:Board)=>{const c=clone(b),d=c.devices.find(x=>x.id===id);if(d)fn(d,c);return c;};
+export const edit=(id:string,fn:(d:Device,b:Board)=>void)=>(b:Board)=>{const c=clone(b),d=c.devices.find(x=>x.id===id);if(d)fn(d,c);return c;};
 const netOf_=(d:Device):NetConfig=>(d.net??=({} as NetConfig));
-const ifc=(d:Device,p:string):IfaceCfg=>{const n=netOf_(d);n.ifaces??={};return (n.ifaces[p]??={});};
+export const ifc=(d:Device,p:string):IfaceCfg=>{const n=netOf_(d);n.ifaces??={};return (n.ifaces[p]??={});};
 const W={error:15,warning:6,tip:0} as const; /* tips are advice, not faults: they never lower the health score */
 
-const shortName=(d:Device,p:string)=>ifName(d,p).replace(/^GigabitEthernet/,'Gi').replace(/^TenGigabitEthernet/,'Te');
+export const shortName=(d:Device,p:string)=>ifName(d,p).replace(/^GigabitEthernet/,'Gi').replace(/^TenGigabitEthernet/,'Te');
 /* One edit cycle: the UI's Health tab, the advisor and the build plan all diagnose the same board revision. The topology context
    is memoised by board content, so a diagnosis keyed by that context is shared by every caller (without a live runtime). */
 const diagMemo=new WeakMap<object,Diagnosis>();

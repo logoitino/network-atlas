@@ -5,7 +5,7 @@ import {hasFacilityPanel} from './dc/devicePower.ts';
 import {portDisplayName,portTitle} from './portNames.ts';
 import {hasMgmtPort} from './panels.ts';
 import {psuFeeds,plugService,servicePort,serviceTypesFor,isServicePort,serviceCables as svcCables,isPdu,pduFeed} from './service.ts';
-import {deviceUnits,at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type Cable,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
+import {deviceUnits,at,portMedium,cableLabel,cableTypeProblem,carrier,CABLE_TYPES,path,ports,type Board,type Cable,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
 import {powerProfile} from './power.ts';
 import {withBoardCache,deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind,seatedPhrase} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
@@ -13,11 +13,9 @@ import {withPortModes} from './net/optlink.ts';
 import {modulesPair,interoperable,BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable,breakoutOptic,isServiceCable} from './cabling.ts';
 import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,apcMpoFor,isSfpOptic,sfpChoices,SFP_OPTICS,qsaInner,isQsfpOptic} from './optics.ts';
 import {portMaxRate} from './portTelemetry.ts';
-import {realPortName} from './references.ts';
 import {wifiAssociations} from './net/topology.ts';
 import {hasWifiNic,wifiScan} from './net/wifiClient.ts';
 import {portProfile} from './switching.ts';
-import {jackFor} from './panels.ts';
 import {cableAt,opposite,profileMatches,wantedProfile} from './builderGuide.ts';
 
 /* Live guidance: pure functions that look at what the learner is on and suggest the next useful
@@ -439,4 +437,3 @@ function liveSuggestion0(b:Board,ctx:{device?:string;port?:string;view?:GuideVie
   const r=path(b,x.id,y.id),ok=r.hops.length>0&&r.hops.every(h=>h.ok);return {tone:ok?'ok':'warn',title:ok?'Network passes traffic':'Trace a path',body:ok?((ctx.view==='dc'||ctx.view==='dc-rear')?`${x.name} reaches ${y.name}. Trace the path in 3D, or open Data Center → Bring-up to commission the racks.`:`${x.name} reaches ${y.name}. Try Tidy layout, or open a device's CLI.`):r.message,actions:[{kind:'verify',from:x.id,to:y.id,label:`Trace ${x.name} → ${y.name}`},...(ok&&ctx.view!=='dc'?[{kind:'tidy',label:'Tidy layout'} as GuideAction]:[])]};}
  return {tone:'ok',title:'Looking good',body:'All links are up and switch ports match their links. Add an endpoint to test reachability.',actions:[]};
 }
-export const unusedCablePairs=(b:Board,a:Endpoint,z:Endpoint)=>cableTypesForPair(b,a,z);

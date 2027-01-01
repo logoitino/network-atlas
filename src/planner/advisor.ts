@@ -3,7 +3,7 @@
    it quotes comes from the model data (ports by connector, PoE budget, PSU count, power); anything
    the data does not hold is said so in `assumptions`. No prices. */
 import {PD_W,PD_CLASS,poeNeed,poeFits,poeExplain,poeClassFor,pseWattsFor,HEADROOM,POE_HEADROOM_WHY} from './poe.ts';
-import {apCountFor,AP_RULE,AP_RULE_WHY,apRuleWhy} from './wifi.ts';
+import {apCountFor,AP_RULE,apRuleWhy} from './wifi.ts';
 import {make,ports,deviceUnits,type Device,type Kind} from '../board.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {poeBudget} from '../portTelemetry.ts';

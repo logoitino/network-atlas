@@ -1,5 +1,5 @@
 import type {Exercise} from './types.ts';
-import {board,dev,host,wire,pass,fail,problems,net,hasRoute,reach,setHost,type ExerciseModule,type UiSolver} from './kit.ts';
+import {board,dev,host,wire,pass,fail,net,hasRoute,reach,setHost,type ExerciseModule,type UiSolver} from './kit.ts';
 
 const LAN='255.255.255.0',P30='255.255.255.252';
 export const exercise:Exercise={

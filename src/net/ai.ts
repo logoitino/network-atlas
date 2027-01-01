@@ -11,7 +11,7 @@ import {buildCtx,ifName,ecmpRoutes} from './topology.ts';
 import {cliPortName} from '../cli/common.ts';
 import {specFor} from '../specs/index.ts';
 import {faultOn} from './faults.ts';
-import {simulateTraffic,type Flow,type TrafficResult} from './traffic.ts';
+import {simulateTraffic,type Flow} from './traffic.ts';
 
 export type AiJobOpts={/** GPU count or host ids; default: every GPU host's GPUs */gpus?:number|string[];pattern?:'ring'|'tree';sizeMB:number;/** priority the RoCE traffic class uses (default 3) */prio?:number};
 export type AiJobResult={ok:boolean;reason?:string;jctMs:number;bottleneck:{kind:'nvlink'|'nic'|'fabric'|'none';cable?:string;device?:string;util?:number;detail:string};

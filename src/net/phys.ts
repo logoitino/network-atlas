@@ -68,7 +68,7 @@ export function poeCycle(cls:number|undefined,watts:number,lengthM:number,police
 
 // ------------------------------------------------------------------ thermal
 export type Thermal={inletC:number;fanPct:number;asicC:number;maxInletC:number;state:'ok'|'warn'|'throttle'|'shutdown';reason?:string;source:'override'|'dcim'|'ambient'};
-const specOf=(d:Device):DeviceSpec|undefined=>{try{return (SPECS as Record<string,DeviceSpec>)[String(d.reference??d.modelKey??'')];}catch{return undefined;}};
+export const specOf=(d:Device):DeviceSpec|undefined=>{try{return (SPECS as Record<string,DeviceSpec>)[String(d.reference??d.modelKey??'')];}catch{return undefined;}};
 const thermCache=new WeakMap<Board,Map<string,Thermal>>();
 /** Inlet temperature: per-device override → DCIM device reading (data-centre sites) → board ambient (+8 °C when its airflow fights the rack). */
 export function thermals(b:Board):Map<string,Thermal>{return scopeMemo(b,'net:thermals',()=>thermalsRaw(b));} /* per-scope: in-place edits between calls are always seen */
@@ -96,7 +96,6 @@ export function thermalIssues(b:Board):PhysIssue[]{const out:PhysIssue[]=[];for(
    detail:`${t.reason??''}. Fans at ${t.fanPct} %, inlet ${t.inletC} °C, ASIC ${t.asicC} °C (limit ${t.maxInletC} °C inlet).`,eff:t.state==='throttle'?0.5:undefined,down:t.state==='shutdown',
    log:t.state==='shutdown'?`%ENVMON-0-SHUTDOWN: Temperature critical (inlet ${t.inletC} C): shutting down`:t.state==='throttle'?`%ENVMON-1-TEMP_CRITICAL: inlet ${t.inletC} C above limit, throttling`:`%ENVMON-4-TEMP_WARN: inlet ${t.inletC} C, fans ${t.fanPct}%`});}
  return out;}
-export const singlePsuDown=(d:Device)=>{try{const p=psuBays(d);return p.length>0&&!p.some(x=>x.ok);}catch{return false;}};
 
 /** LLDP / CDP neighbour discovery: the global protocol must run on both devices, the local port must receive and the peer port transmit. */
 export function discoveryOn(proto:'lldp'|'cdp',d:Device,p:string,peer:Device,peerPort:string):boolean{

@@ -3,6 +3,7 @@
    config: the PDU NMC / shelf-manager port stays a read-only monitoring path. Settings live on the device
    (`Device.facility`, a flat map) and are validated against the definitions below. Pure. */
 import {at,ports,type Board,type Device} from '../board.ts';
+import {r0,r1} from '../shared/num.ts';
 import {isPdu} from '../service.ts';
 import {devicePower,powerProfile,rackPower,shelfFeed} from '../power.ts';
 import {deviceOnline} from '../hardware.ts';
@@ -44,7 +45,7 @@ export function setDeviceSetpoint(b:Board,id:string,key:string,v:unknown):Board{
  if(val===undefined)return b;return {...b,devices:b.devices.map(x=>x.id===id?{...x,facility:{...((x as Device&Fac).facility??{}),[key]:val}} as Device:x)};
 }
 export function resetDeviceSetpoints(b:Board,id:string):Board{return {...b,devices:b.devices.map(x=>{if(x.id!==id)return x;const {facility:_f,...rest}=x as Device&Fac;return rest as Device;})};}
-const r0=(x:number)=>Math.round(x),r1=(x:number)=>Math.round(x*10)/10;
+
 /** The DC floor circuit feeding this rack (RPP / floor PDU), when the rack sits on a DC floor plan. */
 function upstream(b:Board,d:Device,feed:'A'|'B'):string|undefined{
  for(const s of b.sites??[]){const m=readDc(s);if(!m)continue;const p=allSlots(m).find(x=>x.slot.rackId===d.rack);if(p){const id=feed==='A'?p.slot.powerFeedA:p.slot.powerFeedB;return id?labelOf(m,id):undefined;}}

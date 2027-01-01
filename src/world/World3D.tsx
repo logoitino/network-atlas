@@ -34,7 +34,7 @@ import {LineGeometry} from 'three/addons/lines/LineGeometry.js';
 import {LineMaterial} from 'three/addons/lines/LineMaterial.js';
 import {arcTag,boxEdges,houseEdges,onHlChange,readHl,type HlStyle,type V3,type WanTag} from './hlTokens.ts';
 import {interSiteCables as interSite} from './sites.ts';
-import {SITE_STYLE,ZONE_STYLE,cityPlan,devicesIn,interSiteCables,zoneGroup} from './sites.ts';
+import {SITE_STYLE,ZONE_STYLE,cityPlan,devicesIn,zoneGroup} from './sites.ts';
 import {EmptyWorld,type WorldViewProps} from './WorldView.tsx';
 import {outlineHull,edgePoint,groupSummary,moveDeviceToSite,outsideDevices,plural,siteSummary3d,wanLinks,type SiteGroupSummary} from './grouping.ts';
 import {addSite,autoAssignSites,deleteSite,freeSpot} from './sites.ts';

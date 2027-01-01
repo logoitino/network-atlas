@@ -17,7 +17,7 @@ with sync_playwright() as p:
     ordered.fill('99');ordered.press('Escape');expect(ordered).to_have_value('10')
     received.fill('0');received.press('Enter')
     expect(row.get_by_text('Short',exact=True)).to_be_visible()
-    mat.get_by_role('button',name='Go to Build register').click()
+    st.get_by_role('button',name='Build →',exact=True).click()
     reg=st.get_by_role('region',name='Construction work & risks');reg.get_by_role('button',name='Add entry').click()
     reg.get_by_label('Title').fill('Deliver cable to staging')
     reg.get_by_role('combobox',name='Type',exact=False).select_option('risk')

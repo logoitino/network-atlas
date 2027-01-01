@@ -7,7 +7,6 @@ import {steer,lbChoose} from './sdwan.ts';
 import {cableLength as cableLenModel} from '../path/lengths.ts';
 import {at} from '../board.ts';
 import {deviceOnline,withBoardCache} from '../hardware.ts';
-import {portStat} from '../portTelemetry.ts';
 import {buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,lookupRoute,flowHash,Rec,classify,type Ctx,type L3If,type Link,ownerNear} from './topology.ts';
 import {isIp,sameNet} from './ip.ts';
 import {portProfile} from '../switching.ts';

@@ -3,6 +3,7 @@
    elevation, menus in the menu bar, inspector tabs, and data-center floor views (DcFloor mode / focus). The Builder owns
    the navigation (hosts); this module resolves the element and draws a ring + coach mark over it. */
 import type {GuideTarget} from '../learn/howto';
+import {cssEsc as esc} from '../shared/text.ts';
 import type {DcFocus} from '../dc/placement';
 
 export type HighlightHosts={
@@ -25,7 +26,7 @@ export function dcFocusOf(f?:string):DcFocus|undefined{
  return {kind:'space',role:f as DcFocus['role'],label:f};
 }
 
-const esc=(s:string)=>typeof CSS!=='undefined'&&CSS.escape?CSS.escape(s):s.replace(/"/g,'\\"');
+
 /** The on-screen element for a target, once the host has navigated to it (undefined when it is not rendered). */
 export function targetElement(t:GuideTarget):Element|undefined{
  const q=(s:string)=>document.querySelector(s)??undefined;

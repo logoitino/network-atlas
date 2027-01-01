@@ -7,7 +7,7 @@ type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Rm={seq:number;action:'permit'|'deny';matchAcl?:string[];matchInterface?:string[];setNextHop?:{ip:string;track?:number}[];setIface?:string[];setDefaultNextHop?:string[]};
 
 export const pbrPrompt=(cobj:string|undefined)=>String(cobj??'').startsWith('rmap:')?'(config-route-map)#':undefined;
-const cur=(c:Any):{name:string;seq:number}|undefined=>{const m=/^rmap:(.+):(\d+)$/.exec(String(c.s.cobj??''));return m?{name:m[1],seq:Number(m[2])}:undefined;};
+export const cur=(c:Any):{name:string;seq:number}|undefined=>{const m=/^rmap:(.+):(\d+)$/.exec(String(c.s.cobj??''));return m?{name:m[1],seq:Number(m[2])}:undefined;};
 
 export function registerPbr(A:L2Api){const {confG,ifG,execG,xG,edit,ok,caretFor}=A;
  const entry=(c:Any,fn:(e:Rm)=>string|void)=>{const k=cur(c);if(!k)return ok(caretFor(c,0));return edit(c,(n:Any)=>{n.routeMaps??={};const list:Rm[]=n.routeMaps[k.name]??=[];let e=list.find(x=>x.seq===k.seq);if(!e){e={seq:k.seq,action:'permit'};list.push(e);list.sort((a,b)=>a.seq-b.seq);}return fn(e);});};

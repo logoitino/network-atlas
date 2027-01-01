@@ -13,7 +13,7 @@ def run(locale):
         pg.goto(URL+'#studio'); pg.wait_for_timeout(2500)
         # pick Branch office, then go to the Design step
         pg.get_by_text('Branch', exact=False).first.click(); pg.wait_for_timeout(400)
-        pg.get_by_role('button', name=re.compile('Design it')).click(); pg.wait_for_timeout(1500)
+        pg.get_by_role('button', name='Design →', exact=True).click(); pg.wait_for_timeout(1500)
         btn = pg.get_by_role('button', name=re.compile('passing checks'))
         if btn.count(): btn.first.click(); pg.wait_for_timeout(400)
         text = pg.inner_text('main.studio')

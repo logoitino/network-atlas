@@ -1,6 +1,7 @@
 /* Board verification for generated plans: DHCP leases, physical carrier, save/load round trip and
    reachability on fresh runtimes (so nothing is warmed by an earlier probe). */
 import {MAX_DEVICES,at,parseBoard,serializeBoard,type Board,type Device} from '../board.ts';
+import {ip2n,n2ip} from '../shared/num.ts';
 import {linkDetail,withBoardCache} from '../hardware.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {createNetRuntime} from '../net/engine.ts';
@@ -69,8 +70,6 @@ export function leaseAll(b:Board,ids:string[]):{board:Board;ok:number;failed:str
   const r=rt2.dhcpRenew(leased,id);if(r.result.ok&&at(r.board,id)?.net?.lease?.ip===assigned.get(id))ok++;else failed.push(at(b,id)?.name??id);}});
  return {board:leased,ok,failed};
 }
-const ip2n=(ip:string)=>ip.split('.').reduce((a,o)=>a*256+Number(o),0);
-const n2ip=(n:number)=>[24,16,8,0].map(s=>Math.floor(n/2**s)%256).join('.');
 export function verify(b:Board,dhcp:string[],probes:Probe[],extra:(b:Board)=>Check[]=()=>[]):{board:Board;checks:Check[]}{
  const l=leaseAll(b,dhcp);
  return {board:l.board,checks:verifyChecks(l.board,{dhcp,lease:l},probes,extra)};

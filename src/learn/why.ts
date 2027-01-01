@@ -328,7 +328,6 @@ export const WHY:WhyEntry[]=[
 ];
 for(const w of WHY){const cs=citesFor('why',w.topic);if(cs.length)w.cite=cs;}
 const BY=new Map(WHY.map(w=>[w.topic,w]));
-export const whyEntry=(t:WhyTopic)=>BY.get(t);
 /** The why / what-if text for a topic at a learner level (expert falls back to intermediate, etc.). */
 /** The first-hop redundancy protocol a device runs: HSRP on Cisco IOS/NX-OS, VARP on an Arista MLAG pair, VRRP elsewhere. */
 export function fhrpOf(d?:Device):'HSRP'|'VRRP'|'VARP'|undefined{if(!d||!['switch','router','firewall'].includes(d.kind))return;let f='';try{f=flavorOf(d);}catch{return;}

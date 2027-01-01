@@ -1,5 +1,5 @@
 import type {Exercise} from './types.ts';
-import {board,dev,host,wire,pass,fail,problems,linkProblem,cableOn,reach,seat,plug,unplug,type ExerciseModule,type UiSolver} from './kit.ts';
+import {board,dev,host,wire,pass,fail,linkProblem,cableOn,reach,seat,plug,unplug,type ExerciseModule,type UiSolver} from './kit.ts';
 
 export const exercise:Exercise={
  id:'ts-fiber-down',title:'Troubleshoot: dark fiber uplinks',level:'Core',track:'Troubleshooting',minutes:15,

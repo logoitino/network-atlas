@@ -4,8 +4,8 @@
    Formulas are textbook (Mathis et al. 1997; bandwidth-delay product; queue delay = buffer / drain rate); inputs that
    are not on the board are stated assumptions. Teaching estimates, not a measurement. */
 import {at,type Board,type Device} from '../board.ts';
+import {r1,r2,r3} from '../shared/num.ts';
 import {psuBays} from '../hardware.ts';
-import {deviceRole} from '../roles.ts';
 import {specFor} from '../specs/index.ts';
 import {rateLabel} from '../portTelemetry.ts';
 import {wifiAssociations} from '../net/topology.ts';
@@ -40,7 +40,7 @@ export type PathPerformance={
  jitter:{idleMs:number;loadedMs:number;worstQueue?:Bufferbloat;queues:Bufferbloat[];notes:string[]};
  wifi?:WifiHop;firewalls:FwLimit[];mtu:MtuInfo;limiters:Limiter[];failures:FailureCause[]};
 
-const r1=(n:number)=>Math.round(n*10)/10,r2=(n:number)=>Math.round(n*100)/100,r3=(n:number)=>Math.round(n*1000)/1000;
+
 
 // ─────────────────────────────── Wi-Fi: RSSI → MCS (802.11ax, 2 spatial streams, 80 MHz, 0.8 µs GI); teaching table
 export const AX_MCS:{rssi:number;mcs:number;mbps:number}[]=[{rssi:-50,mcs:11,mbps:1201},{rssi:-53,mcs:10,mbps:1081},{rssi:-56,mcs:9,mbps:961},{rssi:-58,mcs:8,mbps:865},{rssi:-62,mcs:7,mbps:721},

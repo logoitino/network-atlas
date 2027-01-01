@@ -4,7 +4,7 @@ import {withBoardCache} from './hardware.ts';
 import {complete,completeLine,quickCommands as vendorQuickCommands,completeFlavorOf} from './cli/complete.ts';
 export {complete,completeLine,vendorQuickCommands,completeFlavorOf};
 import {startHostApp,runHostApp,type HostApp} from './cli/hostapps.ts';
-import {at,key,ports,cableTypesForPair,CABLE_TYPES,cableLabel,type Board,type Cable,type CableType,type Device} from './board.ts';
+import {at,key,ports,cableTypesForPair,CABLE_TYPES,cableLabel,type Board,type Cable,type Device} from './board.ts';
 import {deviceOnline,portOptic} from './hardware.ts';
 import {autoLink} from './liveGuide.ts';
 import {realPortName as physicalPortName} from './physicalPorts.ts';

@@ -11,7 +11,7 @@
 import type {PlanRequest} from '../types.ts';
 import {Kit} from '../kit.ts';
 import {draft,mk,subnet,resetP2p,M24,type Draft,type M} from './common.ts';
-import {configure,ROUTED_MODEL,type DeviceSpec,type IfSpec,type Vendor} from './dialect.ts';
+import {configure,ROUTED_MODEL,type DeviceSpec,type Vendor} from './dialect.ts';
 
 const SITES=[
  {key:'A',label:'Site A (North)',lan:subnet('10.51.0.0',24),srvNet:subnet('10.51.10.0',24),lo:'10.255.5.1',rx:1000,ry:120,sx:1000,sy:260,px:1130,py:390,vx:870,vy:390},

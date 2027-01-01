@@ -2,10 +2,11 @@
    defaults and validation), grounding & bonding (TIA-607), fire suppression + VESDA, physical security (mantrap,
    cage access), seismic, lighting, BMS/EPMS integration and diverse fibre entrances to the meet-me room. */
 import type {Board,Site} from '../board.ts';
+import {r1} from '../shared/num.ts';
 import {BMS_POINTS,FIRE_SYSTEMS,TIERS,TOPOLOGIES,type Tier} from './catalog.ts';
-import {allSlots,calc,dcSite,defaultTier,readDc,resizePlant,setRedundancy,unitsFor,withDc,type DcFacility,type DcIssue,type DcModel} from './model.ts';
+import {allSlots,calc,dcSite,defaultTier,readDc,resizePlant,setRedundancy,withDc,type DcFacility,type DcIssue,type DcModel} from './model.ts';
 
-const r1=(n:number)=>Math.round(n*10)/10;
+
 /** Facility defaults for a site: entrances A/B on opposite sides of the site, TMGB in the electrical room, one TGB per hall. */
 export function defaultFacility(site:Site,m:DcModel):DcFacility{
  const el=site.zones?.find(z=>z.id==='electrical')??site.zones?.find(z=>z.kind==='power'),mmr=m.mmr.rect;

@@ -2,8 +2,9 @@
    changes it. Each tip says WHY in plain English and, where one device fixes it, offers an
    add-device action (or opens the planner for a whole-network design). */
 import {at,ports,type Board,type Cable,type Device} from '../board.ts';
+import {rate} from '../capacity.ts';
 import {linkDetail} from '../hardware.ts';
-import {poeBudget,portMaxRate} from '../portTelemetry.ts';
+import {poeBudget} from '../portTelemetry.ts';
 import {portProfile} from '../switching.ts';
 import {stpPriority} from '../net/topology.ts';
 import {rackPower} from '../power.ts';
@@ -41,7 +42,7 @@ function hostVlan(v:View,d:Device):number{
  const p=portProfile(l.peer,l.peerPort);return p.mode==='access'?p.vlan:l.peer.net?.ifaces?.[l.peerPort]?.nativeVlan??1;
 }
 const hasL3=(b:Board)=>b.devices.some(d=>d.kind==='router'||d.kind==='firewall'||(d.kind==='switch'&&(d.net?.ipRouting||isFabricSwitch(d))&&Object.keys(d.net?.svis??{}).length>0));
-const rate=(d:Device,p:string)=>{try{return portMaxRate(d,p)||1000;}catch{return 1000;}};
+
 
 /** Size class of the board. Never 'home' on its own: a small lab is a small-business lab unless the user chose Home. */
 export function guessTier(b:Board,chosen?:NetworkTier):NetworkTier{

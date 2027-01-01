@@ -1,4 +1,5 @@
 import {renderDiagramSvg} from '../diagram/export';
+import {slugOr} from '../shared/text.ts';
 import {dcSummary} from '../dc/summary';
 import LinkTable from '../path/LinkTable.tsx';
 import {useMemo,useState} from 'react';
@@ -8,7 +9,7 @@ import {bom,ipPlan,cablingSchedule,designReport,designPack,zip,csv} from '../exp
 function download(name:string,data:string|Uint8Array,type:string){
  const blob=new Blob([data as BlobPart],{type});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
 }
-const slug=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'network';
+const slug=(s:string)=>slugOr(s,'network');
 
 /** Project details + export pack for company mock-ups (BOM, IP plan, cabling, configs, diagrams, report). */
 export function ExportDialog({board,onProject,onClose,date}:{board:Board;onProject:(p:Project)=>void;onClose:()=>void;date?:string}){

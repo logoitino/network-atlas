@@ -5,8 +5,6 @@ import type {CableType} from './cabling.ts';
 
 /** OSFP (800G, NVIDIA/OSFP MSA) is its own family: it does not take QSFP-family modules (adapters not modelled). */
 export type CageClass='QSFP+'|'QSFP28'|'QSFP56'|'QSFP112'|'QSFP-DD'|'QSFP-DD800'|'OSFP'|'OSFP-RHS'|'OSFP1600';
-/** A cage accepts its own class and every narrower QSFP class (QSFP-DD ⊇ QSFP56 ⊇ QSFP28). */
-export const CAGE_RANK:Record<CageClass,number>={'QSFP+':.5,QSFP28:1,QSFP56:2,QSFP112:2.5,'QSFP-DD':3,'QSFP-DD800':4,OSFP:10,'OSFP-RHS':10,OSFP1600:11};
 /** Native line rate of the cage in Gb/s. */
 export const CAGE_RATE:Record<CageClass,40|100|200|400|800|1600>={'QSFP+':40,QSFP28:100,QSFP56:200,QSFP112:400,'QSFP-DD':400,'QSFP-DD800':800,OSFP:800,'OSFP-RHS':800,OSFP1600:1600};
 export const isCageClass=(v:unknown):v is CageClass=>v==='QSFP+'||v==='QSFP28'||v==='QSFP56'||v==='QSFP112'||v==='QSFP-DD'||v==='QSFP-DD800'||v==='OSFP'||v==='OSFP-RHS'||v==='OSFP1600';
@@ -120,8 +118,6 @@ export function fibreFamily(t:CableType):string{
 export const sameFibreFamily=(a:CableType,b:CableType)=>fibreFamily(a)===fibreFamily(b);
 /** Fibre grade of a cable type (for reach). */
 export const cableFibre=(t:CableType|undefined):FibreKind|undefined=>t==='os2-sc-apc'||t==='os2-armored-osp'||t==='mpo12-lc-harness-os2'?'OS2':t==='mpo12-om5'?'OM5':t==='mpo24-om4'||t==='mpo12-lc-harness-om4'?'OM4':t==='om3-lc-lc'?'OM3':t==='om4-lc-lc'||t==='mpo12-om4'||t==='mpo12-om4-apc'||t==='mpo16-om4'?'OM4':t==='om5-lc-lc'?'OM5':t==='os2-lc-lc'||t==='mpo12-os2'?'OS2':undefined;
-/** Multimode / single-mode duplex LC cable types. */
-export const MMF_LC:readonly CableType[]=['om3-lc-lc','om4-lc-lc','om5-lc-lc'];
 type SfpSpec={label:string;short:string;color:number;tab:number;rates:readonly (1|10|25)[];mode:'mmf'|'smf'|'gpon'|'copper';/** BiDi/BX optics only link with their complementary partner (U↔D). */pair?:string;/** DWDM/CWDM: ITU wavelength plan. */grid?:string;/** GPON: downstream / upstream line rate in Mb/s */downUp?:[number,number];txNm?:number;rxNm?:number;wavelength:number;tx:number;lowWarn:number;lowAlarm:number;highWarn:number;lossDbPerKm:number;reachM:number;source:string}&Phys;
 /** SFP/SFP+/SFP28 optics. SR and LR are the lab's rate-agnostic short/long-reach optics (1/10/25G); the others are fixed-rate. */
 export const SFP_OPTICS={

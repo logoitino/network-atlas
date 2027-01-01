@@ -26,7 +26,6 @@ let api:SpecApi={},version=0;
 /** Plug in the datasheet module (call once at startup, or in tests). */
 export function useSpecs(a:SpecApi){api=a??{};version++;}
 export const specVersion=()=>version;
-export function featureSupported(d:Device,feature:string):boolean|undefined{try{const r=api.featureSupport?.(d,feature) as unknown;if(typeof r==='boolean')return r;if(r&&typeof r==='object'&&'supported' in (r as object))return Boolean((r as {supported:unknown}).supported);}catch{/* ignore */}return undefined;}
 
 const PSE:Record<string,{standard:PoeStd;budgetW:number}>={'c9300-48p':{standard:'at',budgetW:437},'c9200l-24p-4x':{standard:'at',budgetW:370},'ex4300-48p':{standard:'at',budgetW:900},'cx6300m-48p':{standard:'bt',budgetW:740},'c9300x-48hx':{standard:'bt',budgetW:1440}};
 const PD:Record<string,NonNullable<DeviceLimits['poeNeed']>>={

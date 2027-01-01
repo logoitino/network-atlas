@@ -12,10 +12,8 @@ import {memo} from 'react';
 import type {Board,Device} from './board';
 import type {DevicePortStates} from './net/worker/protocol';
 import {portMedium} from './board';
-import {carrier} from './board';
 import {deviceOnline} from './hardware';
 import {cableAt} from './builderGuide';
-import {medium} from './board';
 import {portOptic} from './hardware';
 import {portStat,type PortStat} from './portTelemetry';
 import {panelSpec,U_H,jackLegend,plugTagAnchor,poeStandardOf,type Jack,type PanelSpec} from './panels';
@@ -272,8 +270,6 @@ export const SERVICE_JACK:Record<ServiceConn,[number,number]>={'C13':[9.2,7],'C1
     carry (cords that fit: service.serviceTypesFor(device, port); legal far ends: service.serviceTargets). */
 function serviceHits(d:Device,face:'front'|'rear'){const sps=servicePorts(d).filter(p=>p.face===face);if(!sps.length)return null;
  return <g className="svc-ports">{sps.map(p=>{const [w,h]=SERVICE_JACK[p.conn]??[8,8];return <rect key={p.port} className={`svc-port svc-${p.kind}`} data-service-port={`${d.id}:${p.port}`} data-conn={p.conn} data-kind={p.kind} role="button" aria-label={`${d.name} ${p.label}`} x={p.x-w/2-1} y={p.y-h/2-1} width={w+2} height={h+2} fill="transparent" style={{cursor:'pointer'}}><title>{p.label}</title></rect>;})}</g>;}
-/** The service jack under a screen point (for drag-and-drop), or null. */
-export function servicePortUnder(x:number,y:number):{device:string;port:string;conn:string;kind:string}|null{const el=document.elementFromPoint(x,y)?.closest('[data-service-port]');if(!el)return null;const id=el.getAttribute('data-service-port')!,i=id.lastIndexOf(':');return {device:id.slice(0,i),port:id.slice(i+1),conn:el.getAttribute('data-conn')??'',kind:el.getAttribute('data-kind')??''};}
 /** The ISP / Internet node on a map is the provider's network, not owned gear: it renders as a cloud at every zoom. */
 export const isProviderCloud=(d:Device)=>!d.rack&&deviceRole(d)==='internet'&&d.modelKey!=='nokia-g-010g-p';
 /** Low-detail stand-in shape for the far map LOD: the cloud for provider nodes, a rounded case for desktop units. */

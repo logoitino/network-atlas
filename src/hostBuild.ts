@@ -5,6 +5,7 @@
    Windows: PowerShell core cmdlets, `netsh interface show interface`, `netsh advfirewall` and netsh's own errors.
    Interface changes are applied by running the equivalent iproute2 / netsh lines through the host shell itself (exec). */
 import type {Board,Device} from './board.ts';
+import {maskOfLen as maskOf} from './shared/num.ts';
 import type {NetRuntime,SimEvent} from './net/types.ts';
 import {ports} from './board.ts';
 import {parseCidr,isIp,mask2len} from './cli/common.ts';
@@ -18,7 +19,7 @@ export const devOf=(b:Board,d:Device)=>b.devices.find(x=>x.id===d.id)??d;
 export function mut(b:Board,d:Device,fn:(n:Any)=>void):Board{return {...b,devices:b.devices.map(x=>{if(x.id!==d.id)return x;const n=structuredClone(x.net??{}) as Any;fn(n);return {...x,net:n};})};}
 export const hx=(d:Device):Any=>((d.net as Any)?.hostExtra??{});
 const lenOf=(m:string)=>mask2len(m);
-const maskOf=(len:number)=>[0,1,2,3].map(i=>{const bits=Math.max(0,Math.min(8,len-8*i));return (0xff<<(8-bits))&0xff;}).join('.');
+
 
 const DEFAULT_FILES=['/etc/hosts','/etc/resolv.conf','/etc/hostname'];
 const PKG:Record<string,{svc:string;role:'dhcp'|'dns'}>={'isc-dhcp-server':{svc:'isc-dhcp-server',role:'dhcp'},'dhcp-server':{svc:'dhcpd',role:'dhcp'},'kea':{svc:'kea-dhcp4-server',role:'dhcp'},'kea-dhcp4-server':{svc:'kea-dhcp4-server',role:'dhcp'},'kea-dhcp4':{svc:'kea-dhcp4',role:'dhcp'},

@@ -113,4 +113,3 @@ export const PLACES:PlaceSpec[]=[
   notes:[STANDIN,SINGLE,POWER,IKE]},
 ];
 export const place=(id:string|undefined):PlaceSpec|undefined=>PLACES.find(p=>p.id===id);
-export const gearCount=(p:PlaceSpec):number=>p.rooms.reduce((n,r)=>n+r.gear.reduce((m,g)=>m+g.count,0),0);

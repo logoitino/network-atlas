@@ -80,8 +80,6 @@ export function renderFix(b:Board,f:Fault|Fault['fix']):RenderedFix|undefined{
  if(fix.gui?.length)steps.push({device:'',deviceName:'',kind:'gui',lines:fix.gui,verify:[]});
  return {label:fix.label,steps,canApply:Boolean(fix.apply)};
 }
-/** One intent on one device in its own syntax (CLI lines, GUI steps, or why it is unsupported). */
-export function renderIntent(d:Device,intent:string,params:Record<string,unknown>={}){const r=commandsFor(d,intent,params as never);return r.kind==='cli'?{kind:'cli' as const,lines:r.lines,verify:r.verify,...(r.note?{note:r.note}:{})}:r.kind==='gui'?{kind:'gui' as const,lines:r.steps,verify:r.verify}:{kind:'unsupported' as const,lines:[] as string[],verify:[] as string[],note:r.reason};}
 /** Level-aware text for a fault (intermediate reads the expert text). */
 export function faultWhy(f:Fault,level:LearnerLevel,board?:Board):string{
  const t=level==='beginner'?f.why.beginner:f.why.expert;if(!board)return t;

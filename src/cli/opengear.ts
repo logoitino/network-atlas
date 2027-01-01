@@ -19,8 +19,6 @@ type Run=(b:Board,id:string,s:CliSession,raw:string,rt?:NetRuntime)=>CliResult;
 type Prompt=(d:Device,s:CliSession)=>string;
 type Start=(d:Device)=>CliSession;
 const ogPorts=(d:Device)=>((d.net as {ogPorts?:Record<string,OgPort>}|undefined)?.ogPorts)??{};
-export const isOpengear=(d:Device)=>/^opengear/i.test(String(d.modelKey??d.reference??''));
-export const isNodegrid=(d:Device)=>/^zpe-nodegrid/i.test(String(d.modelKey??d.reference??''));
 /** console speed a device expects on its console port */
 export function consoleBaud(d:Device):number{const f=flavorOf(d),m=String(d.modelKey??'');return f==='aruba'||f==='nvue'||f==='nvos'||f==='sonic'?115200:/^(udm|ucg|usw)/i.test(m)?115200:9600;}
 /** what is cabled to serial port N: the device and its console port */
@@ -28,7 +26,6 @@ export function serialTarget(b:Board,d:Device,n:number):{dev:Device;port:string}
 const serialCount=(d:Device)=>servicePorts(d).filter(p=>p.kind==='serial').length||48;
 const garble=(t:string)=>t.replace(/[^\n]/g,ch=>ch===' '?' ':String.fromCharCode(0x2591+(ch.charCodeAt(0)%3)));
 
-export function opengearPrompt(d:Device,s:OgSess,cliPrompt:Prompt):string{if(s.og&&!s.og.menu)return cliPrompt((s as {__target?:Device}).__target??d,s.og.session);if(s.og?.menu)return 'Connect to port >';return `root@${hostLabel(d).toLowerCase()}:~#`;}
 
 export function runOpengear(b:Board,d:Device,session:CliSession,raw:string,rt:NetRuntime|undefined,run:Run,start:Start):CliResult{
  const s=session as OgSess;const line=raw.trim();const out=(o:string,board=b,next:Partial<OgSess>={}):CliResult=>({board,session:{...s,...next} as CliSession,output:o});let m:RegExpMatchArray|null;

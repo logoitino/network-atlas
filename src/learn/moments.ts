@@ -2,7 +2,6 @@
    OSI layer, one concept and something to try next). Pure: compares two boards, touches no runtime. */
 import {CABLE_TYPES,type Board,type Cable,type Device} from '../board.ts';
 import {portDisplayName} from '../portNames.ts';
-import {realPortName} from '../references.ts';
 import type {NetConfig} from '../net/types.ts';
 import {psuFeeds,isPdu,pduFeed,servicePort} from '../service.ts';
 import {flavorOf} from '../cli/common.ts';

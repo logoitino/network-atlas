@@ -7,7 +7,7 @@ import {reloadLog,needsSetup} from './boot.ts';
 import {cageClass as cageClassOf,BREAKOUT,breakoutHead,cableLegRate} from '../cabling.ts';import {cageLanes,laneRates,eosLegSpeed,moveLaneConfig} from '../cageLanes.ts';import {isQsfpOptic as isQsfpOpt} from '../optics.ts';
 import {notSimulatedMessage} from '../features.ts';
 import {registerFw,fwConfirm,type FwApi} from './fwcli.ts';
-import {runningImage,shortVer,imagesFor,flashFiles,fwState,imageByFile,compatible,serverFiles,bootSelect,fsName,type FwState} from './firmware.ts';
+import {runningImage,shortVer,fwState,bootSelect,type FwState} from './firmware.ts';
 import {registerV34,v34Inject,xPrompt,isIp6,type V34Api} from './v34.ts';
 import {registerL2,l2Inject,l2Prompt,type L2Api} from './v34b.ts';
 import {registerPbr,pbrInject,pbrPrompt} from './pbr.ts';
@@ -21,11 +21,11 @@ import {keepBaseline,saveStartup,eraseStartup,bootFromStartup,snapOf} from './st
 import {fortiosConfig,panosConfig} from './firewall.ts';
 import {ftdRunning} from './ftd.ts';
 import {nvueRunning} from './nvue.ts';
-import {specFor,featureSupport,featureKey,FEATURES,showLicenseLines,showPlatformLines,showVersionLines,licenceOf,showInventoryLines} from '../specs/index.ts';
+import {specFor,featureSupport,featureKey,FEATURES,showLicenseLines,showPlatformLines,showVersionLines,licenceOf} from '../specs/index.ts';
 import {stackOf} from '../net/topology.ts';
 import type {AclRule} from '../net/types.ts';
 import {arubaRunning} from './aruba.ts';
-import {medium,ports,type Board,type Device,type PortProfile} from '../board.ts';
+import {ports,type Board,type Device,type PortProfile} from '../board.ts';
 import {dtpResolve} from '../net/dtp.ts';
 import {portOptic,portTransceiverLabel,linkDetail,type OpticKind} from '../hardware.ts';
 import {cableLabel,cableMaterial} from '../board.ts';
@@ -46,7 +46,6 @@ import * as V from './vpnshow.ts';
 import type {IpsecTunnel} from '../net/types.ts';
 const ago2=(ms:number)=>{const t=Math.floor(ms/1000);return `${String(Math.floor(t/3600)).padStart(2,'0')}:${String(Math.floor(t%3600/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}`;};
 import {configDiff} from './diff.ts';
-import {portTraffic} from '../net/trafficStore.ts';
 import {etherChannels,ospfInterfaces,ospfDatabase as ospfDb,bgpNeighbors} from '../net/features.ts';
 import {typeCol} from './show.ts';
 import {exclRuns} from '../net/dhcpPool.ts';
@@ -641,12 +640,6 @@ function showIf(c:Ctx,p:string){if(c.f==='eos'&&!/^Se/i.test(p))return eosShowIf
   `     ${LC.inPkts} packets input, ${LC.inBytes} bytes, 0 no buffer`,`     Received ${LC.bcast} broadcasts (${LC.mcast} multicasts)`,'     0 runts, 0 giants, 0 throttles ',`     ${st.state==='down'?C.inErr:0} input errors, ${C.crc} CRC, 0 frame, 0 overrun, 0 ignored`,
   `     ${LC.outPkts} packets output, ${LC.outBytes} bytes, 0 underruns`,'     0 output errors, 0 collisions, 0 interface resets',
   ...(isSwp?[]:[]),...(st.poe&&st.poe.status==='delivering'?[`  PoE: delivering ${st.poe.watts} W, class ${st.poe.cls} to ${st.poe.device}`]:[]),...(c.f==='ios'?[]:[`  Last link flapped ${last}`])].join('\n');}
-function powerInline(c:Ctx,only?:string){const ps=poeSummary(c.b,c.d);if(!ps)return `% ${c.d.name} does not supply PoE.`;const d=c.d;
- const poePorts=orderedPorts(d).filter(p=>portMedium(d,p)!=='fiber'&&!/^(Mg|Con|Sk)/.test(p)&&(!only||p===only));
- const row=(p:string)=>{const st=portStat(c.b,d,p);const x=st.poe;const on=x?.status==='delivering';return `${cliName(d,p).padEnd(10)} ${(d.disabled.includes(p)?'off':'auto').padEnd(6)} ${(on?'on':'off').padEnd(10)} ${(x?.watts??0).toFixed(1).padStart(7)} ${(on?(x?.device||'Ieee PD'):'n/a').slice(0,19).padEnd(19)} ${(on&&x?.cls?String(x.cls):'n/a').padEnd(5)} ${(x as {max?:number}|undefined)?.max?.toFixed(1)??'30.0'}`;};
- const head=['Interface  Admin  Oper       Power   Device              Class Max','                             (Watts)                            ','---------- ------ ---------- ------- ------------------- ----- ----'];
- if(only)return [...head,...poePorts.map(row)].join('\n');
- return ['Module   Available     Used     Remaining','          (Watts)     (Watts)    (Watts)','------   ---------   --------   ---------',`1          ${ps.budget.toFixed(1).padStart(6)}   ${ps.used.toFixed(1).padStart(8)}   ${(ps.budget-ps.used).toFixed(1).padStart(9)}`,'',...head,...poePorts.map(row)].join('\n');}
 function dhcpPool(c:Ctx){const n=extOf(c.d);return (n.dhcpPools??[]).map(p=>{if(!p.network)return `\nPool ${p.name} :\n Utilization mark (high/low)    : 100 / 0\n Subnet size (first/next)       : 0 / 0 \n Total addresses                : 0\n Leased addresses               : 0`;
  const total=2**(32-mask2len(p.mask))-2,leased=bindings(c).filter(x=>inSubnet(x.ip,p.network,p.mask)).length,first=n2ip(ip2n(p.network)+1),last=n2ip(ip2n(p.network)+total);
  return [``,`Pool ${p.name} :`,' Utilization mark (high/low)    : 100 / 0',' Subnet size (first/next)       : 0 / 0 ',` Total addresses                : ${total}`,` Leased addresses               : ${leased}`,' Pending event                  : none',' 1 subnet is currently in the pool :',' Current index        IP address range                    Leased addresses',` ${n2ip(ip2n(first)+leased).padEnd(20)} ${first.padEnd(16)} - ${last.padEnd(16)}  ${leased}`].join('\n');}).join('\n');}
@@ -1546,7 +1539,6 @@ function cryptoInject(d:Device,L:string[]){const x=(extOf(d) as NetExt&{iosCrypt
 type Mgmt={ip?:string;mask?:string;gateway?:string;shutdown?:boolean;vrf?:string;description?:string};
 const parseCidr=(t:string)=>{const m=t.match(/^(\d+\.\d+\.\d+\.\d+)\/(\d+)$/);if(!m||!isIp(m[1])||+m[2]>32)return undefined;return {ip:m[1],mask:len2mask(+m[2])};};
 const mgmtOf=(d:Device)=>(extOf(d) as NetExt&{mgmt?:Mgmt}).mgmt;
-const DEF_VRF:Record<string,string>={ios:'Mgmt-vrf',nxos:'management',eos:''};
 /** The VRF the mgmt port sits in: IOS-XE Mgmt-vrf (Cat9k) / Mgmt-intf (ISR/CSR), NX-OS management, EOS user-defined (or default). */
 const mgmtVrfOf=(c:Ctx)=>{const m=mgmtOf(c.d);if(m?.vrf==='default')return undefined;return m?.vrf??(c.f==='nxos'?'management':c.f==='eos'&&m?.ip?'MGMT':c.f==='ios'&&m?.ip?(c.d.kind==='router'?'Mgmt-intf':'Mgmt-vrf'):undefined);};
 const mg=(c:Ctx,fn:(m:Mgmt,n:NetExt)=>string|void)=>edit(c,n=>fn(((n as NetExt&{mgmt?:Mgmt}).mgmt??={}),n));

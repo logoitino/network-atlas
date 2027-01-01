@@ -9,7 +9,7 @@ import {SPRING,springAt,springDuration} from './motion/index.ts';
 const GUIDE_GLIDE_MS=springDuration(SPRING.gentle)*1000;
 /** The camera controller the guide nudges (RigControls / OrbitControls both fit). */
 type GuideControls={target:T.Vector3;update:()=>unknown};
-import {at,CABLE_TYPES,type Board,type Cable,type CableType,type Endpoint} from './board.ts';
+import {CABLE_TYPES,type Board,type Cable,type CableType,type Endpoint} from './board.ts';
 import {deviceRole,ROLE_STYLE,type Role} from './roles.ts';
 import {cableColor} from './cableColors.ts';
 import {sceneCableCurve,sceneSocket,worldSocket,type SceneAnchor,type SceneAppliance} from './sceneCableAnchors.ts';

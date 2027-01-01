@@ -1,7 +1,7 @@
 /* VPN / HA show commands per vendor, rendered from the engine's runtime state (rt.vpnSas / rt.wgPeers / rt.haStatus).
    No SA is ever invented: without engine state a tunnel is reported down with the engine's reason. */
 import type {Board,Device} from '../board.ts';
-import type {NetRuntime,IpsecTunnel,WgIface,HaCfg} from '../net/types.ts';
+import type {NetRuntime,IpsecTunnel,HaCfg} from '../net/types.ts';
 import {localIpOf} from '../net/vpn.ts';
 import {extOf,cliName,hostLabel,mask2len} from './common.ts';
 
@@ -10,12 +10,10 @@ type Wg={iface:string;publicKey:string;endpoint?:string;latestHandshakeS?:number
 type Ha={role:'primary'|'secondary'|'standalone';peer?:string;state:'in-sync'|'out-of-sync'|'down';reason?:string;sessionSync?:boolean;failovers?:number};
 const R=(rt?:NetRuntime)=>rt as unknown as {vpnSas?:(b:Board,id:string)=>Sa[];wgPeers?:(b:Board,id:string)=>Wg[];haStatus?:(b:Board,id:string)=>Ha}|undefined;
 export const ipsecCfg=(d:Device):IpsecTunnel[]=>extOf(d).vpn?.ipsec??[];
-export const wgCfg=(d:Device):WgIface[]=>extOf(d).vpn?.wireguard??[];
 export const haCfg=(d:Device):HaCfg|undefined=>extOf(d).ha;
 /** SA state per configured tunnel: engine state when available, else down with the reason. */
 export function sas(b:Board,d:Device,rt?:NetRuntime):(Sa&{cfg:IpsecTunnel})[]{const live=(()=>{try{return R(rt)?.vpnSas?.(b,d.id)??[];}catch{return [];}})();
  return ipsecCfg(d).map(t=>{const s=live.find(x=>x.name===t.name);return {...(s??{name:t.name,peer:t.peer,state:'down' as const,reason:rt?'no SA from the engine':'no runtime attached',pktsEnc:0,pktsDec:0,bytesEnc:0,bytesDec:0}),cfg:t};});}
-export function wgState(b:Board,d:Device,rt?:NetRuntime):Wg[]{try{return R(rt)?.wgPeers?.(b,d.id)??[];}catch{return [];}}
 export function haState(b:Board,d:Device,rt?:NetRuntime):Ha{const c=haCfg(d);if(!c)return {role:'standalone',state:'down',reason:'HA is not configured'};try{return R(rt)?.haStatus?.(b,d.id)??{role:'standalone',state:'down',reason:'no runtime attached'};}catch{return {role:'standalone',state:'down',reason:'engine error'};}}
 const localIp=(d:Device,t:IpsecTunnel)=>localIpOf(d,t.local)??'0.0.0.0';
 const age=(s?:number)=>{if(!s||s<1e12)return '00:00:00';const t=Math.max(0,Math.floor((Date.now()-s)/1000));return `${String(Math.floor(t/3600)).padStart(2,'0')}:${String(Math.floor(t%3600/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}`;};
@@ -59,12 +57,4 @@ export function panosHaState(b:Board,d:Device,rt?:NetRuntime):string{const c0=ha
  return ['',`Group ${c.group??1}:`,'  Mode: '+(c.mode==='active-active'?'Active-Active':'Active-Passive'),'  Local Information:','    Version: 1',`    Mode: ${c.mode==='active-active'?'Active-Active':'Active-Passive'}`,`    State: ${st(h.role)} (last ${age(Date.now()-120000)})`,`    Device Information:`,`        Management IPv4 Address: ${(extOf(d) as {panosMgmt?:Record<string,string>}).panosMgmt?.['ip-address']??'-'}`,`    Priority: ${(c as {panosPriority?:number}).panosPriority??c.priority}`,`    Preemptive: ${c.preempt?'yes':'no'}`,`    HA1 Control Links Joint Configuration:`,...c.hbPorts.slice(0,1).map(p=>`        Link Monitor Interval: 3000 ms\n        ${cliName(d,p)}: ${h.state==='down'?'down':'up'}`),
   `    HA2: ${c.hbPorts[1]?cliName(d,c.hbPorts[1]):'(not configured)'} — state synchronization ${c.sessionPickup?'enabled':'disabled'}`,`  Peer Information:`,`    Connection status: ${h.state==='down'?'down':'up'}`,...(peer?[`    State: ${h.role==='primary'?'passive':'active'}`,`    Peer: ${peer.name}`]:[]),`  State Synchronization: ${h.state==='in-sync'?'Complete':h.state==='out-of-sync'?'Incomplete':'Not Running'}${h.reason&&h.state!=='in-sync'?` (${h.reason})`:''}`,`  Running Configuration: ${h.state==='in-sync'?'synchronized':'not synchronized'}`].join('\n');}
 
-// ---------------------------------------------------------------- Junos
-export function junosIkeSa(b:Board,d:Device,rt?:NetRuntime):string{const rows=sas(b,d,rt).filter(s=>s.state!=='down');
- return ['Index   State  Initiator cookie  Responder cookie  Mode           Remote Address',...rows.map((s,i)=>`${String(7000000+i).padEnd(7)} ${s.state==='up'?'UP':'DOWN'}     ${(s.ikeSpi??'0').padStart(16,'0').slice(0,16)}  ${(s.ikeSpi??'0').split('').reverse().join('').padStart(16,'0').slice(0,16)}  ${s.cfg.ike.version===2?'IKEv2':'Main'}          ${s.peer}`)].join('\n');}
-export function junosIpsecSa(b:Board,d:Device,rt?:NetRuntime):string{const rows=sas(b,d,rt);
- return [`  Total active tunnels: ${rows.filter(s=>s.state==='up').length}     Total Ipsec sas: ${rows.filter(s=>s.state==='up').length*2}`,'  ID    Algorithm       SPI      Life:sec/kb  Mon lsys Port  Gateway',...rows.filter(s=>s.state==='up').flatMap((s,i)=>[`  <${131073+i} ESP:aes-cbc-256/sha256 ${(s.inSpi??'').replace(/^0x/i,'').slice(0,8)} ${s.cfg.esp.lifetime??3600}/ unlim - root 500 ${s.peer}`,`  >${131073+i} ESP:aes-cbc-256/sha256 ${(s.outSpi??'').replace(/^0x/i,'').slice(0,8)} ${s.cfg.esp.lifetime??3600}/ unlim - root 500 ${s.peer}`]),...rows.filter(s=>s.state!=='up').map(s=>`  ${s.name}: no SA (${s.reason??'IKE not established'})`)].join('\n');}
 
-// ---------------------------------------------------------------- WireGuard (`wg show`)
-export function wgShow(b:Board,d:Device,rt?:NetRuntime):string{const cfg=wgCfg(d);if(!cfg.length)return '';const st=wgState(b,d,rt);
- return cfg.map(w=>[`interface: ${w.iface}`,`  public key: ${w.publicKey}`,`  private key: (hidden)`,`  listening port: ${w.listenPort}`,'',...w.peers.flatMap(p=>{const s=st.find(x=>x.iface===w.iface&&x.publicKey===p.publicKey);return [`peer: ${p.publicKey}`,...(s?.endpoint??p.endpoint?[`  endpoint: ${s?.endpoint??p.endpoint}`]:[]),`  allowed ips: ${p.allowedIps.join(', ')}`,...(s?.latestHandshakeS!==undefined?[`  latest handshake: ${s.latestHandshakeS} seconds ago`,`  transfer: ${(s.rx/1024).toFixed(2)} KiB received, ${(s.tx/1024).toFixed(2)} KiB sent`]:[`  (no handshake${s?.reason?`: ${s.reason}`:''})`]),...(p.keepalive?[`  persistent keepalive: every ${p.keepalive} seconds`]:[]),''];})].join('\n')).join('\n');}

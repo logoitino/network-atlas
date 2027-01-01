@@ -1,7 +1,7 @@
 /* Connection explainer: why this port, this cable, this module. Pure functions over the board.
    Facts are public (IEEE 802.3 clauses, MSAs, TIA-568/TIA-598, OCP specs); typical figures are marked
    as such and simplified for teaching. */
-import {at,ports,type Board,type Cable,type CableType,type Device,type Endpoint} from './board.ts';
+import {at,ports,type Board,type CableType,type Device,type Endpoint} from './board.ts';
 import {portDisplayName,portTitle} from './portNames.ts';
 import {CABLE_TYPES,cableCompatibilityProblem,cageClass,portOptic} from './cabling.ts';
 import {deviceOnline,linkDetail,transceivers,type OpticKind} from './hardware.ts';

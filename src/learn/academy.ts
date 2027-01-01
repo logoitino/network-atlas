@@ -198,8 +198,6 @@ const MASK='••••••';
 /** Mask secrets in a line: known lab secrets anywhere, and the argument of password / secret / key commands. */
 export function maskSecrets(line:string,b?:Board):string{let s=line;for(const x of b?secretsOf(b):[])s=s.split(x).join(MASK);
  return s.replace(/\b((?:enable )?(?:secret|password)(?: [05789])?|psksecret|pre-shared-key|key(?: [07])?|plaintext-password|passphrase) +(?!••)\S+/gi,(_m,k)=>`${k} ${MASK}`);}
-/** The line a learner typed at a Password: prompt is the password itself: mask it in the recorded trail. */
-export const recordSecretLine=(s:Session,device:string):Session=>({...s,commands:[...s.commands,{device,line:MASK}]});
 
 // ------------------------------------------------------------------------------------------------ identify the root cause
 const faultTitle=(f:TicketFault)=>f.kind==='config'?f.title:catalogEntry(f.cause).title;
@@ -413,7 +411,7 @@ export function nextTicket(p:AcademyProgress):Ticket{
 /* Beyond the curated tickets: src/net/incident.ts makeIncident plants faults on any working board (a planner scenario or
    the learner's own network) and writes the ticket. These helpers adapt it to the Academy: the same session, scoring,
    coach, review and journal; the event stream (rt.events) as evidence; time-to-identify from the learner's trail. */
-import {makeIncident,scoreIncident,timeToIdentify,incidentAt,type Incident,type Evidence,type Difficulty} from '../net/incident.ts';
+import {makeIncident,scoreIncident,timeToIdentify,type Incident,type Evidence,type Difficulty} from '../net/incident.ts';
 export type {Incident,Evidence};
 const DIFF:Record<Tier,Difficulty>={beginner:'easy',intermediate:'medium',advanced:'hard',expert:'hard'};
 const INC=new Map<string,Incident>(),GEN=new Map<string,Ticket>();
@@ -443,8 +441,6 @@ export function checkGenerated(id:string,b:Board,s:Session,now=Date.now()):{sess
  const r=scoreIncident(inc,b);const remaining=r.solved?[]:inc.goals.filter(g=>{try{return !diagnoseGoal(b,createNetRuntime(),g.goal).ok;}catch{return true;}}).map(g=>({goal:g.label,why:'still failing'}));
  return {session:{...s,fixed:r.solved?inc.truth.map(f=>f.id):[],...(r.solved&&!s.fixedAt?{fixedAt:now}:{})},check:{solved:r.solved,remaining,hardware:r.remaining.map(f=>f.rootCause)}};
 }
-/** The board as it looks at a moment of an intermittent incident (faults outside their window are inactive). */
-export const generatedAt=(id:string,tS:number,loadPct=0)=>{const inc=INC.get(id);return inc?incidentAt(inc,tS,loadPct):undefined;};
 /** Evidence trail from the session (commands typed) plus the event stream (rt.events) — input for timeToIdentify. */
 export function evidenceTrail(s:Session,b:Board,cmdOutputs:{device:string;line:string;output:string;t:number}[]=[]):Evidence[]{
  const events:(Evidence&{mnemonic?:string})[]=[];

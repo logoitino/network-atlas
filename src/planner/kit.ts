@@ -3,6 +3,7 @@
    technician would seat them. Device objects are always re-read from the current board (plugCable copies
    devices whose optics change), so configuration helpers look the device up by id every time. */
 import {at,blank,catalog,deviceUnits,ports,type Board,type Cable,type CableType,type Device,type Kind,type Rack} from '../board.ts';
+import {ip2n,n2ip} from '../shared/num.ts';
 import {acceptsCable,plugCable} from '../liveGuide.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {deviceModelLabel,type ApplianceModel,type Reference} from '../references.ts';
@@ -219,8 +220,7 @@ export class Kit{
 }
 
 /* ---------------- IPv4 helpers (planner-local, plain numbers) ---------------- */
-export const ip2n=(ip:string)=>ip.split('.').reduce((a,o)=>a*256+Number(o),0);
-export const n2ip=(n:number)=>[24,16,8,0].map(s=>Math.floor(n/2**s)%256).join('.');
+export {ip2n,n2ip};
 export const lenMask=(len:number)=>n2ip(len===0?0:(2**32-2**(32-len)));
 export const wildcard=(len:number)=>n2ip(2**(32-len)-1);
 /** Smallest prefix (≤ /24, ≥ /20) holding `hosts` addresses with 30 % growth. */

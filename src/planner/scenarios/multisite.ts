@@ -111,4 +111,3 @@ export function planMultisiteVpn(req:PlanRequest):Draft{
  dr.scale={maxUsers:req.users,uplinkGbps:(req.internetMbps??1000)/1000,oversubscription:'one circuit per site; HQ carries every site at once'};
  return dr;
 }
-export const MULTISITE_DEVICES=['ISP / Internet','HQ-FW','HQ-SW','HQ-SRV-1','SITE1-RTR','SITE1-SW','SITE1-PC-1'] as const;

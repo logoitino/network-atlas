@@ -6,7 +6,7 @@
      Out n rack PDU outlet n (C13 / C19 / NEMA 5-15R / L6-30R)
    A device is "cord-managed" when its rack holds a PDU or any power cord reaches it: then a PSU without a cord to a
    PDU outlet is unpowered (hw.psus[].unfed), and with every PSU unfed the device is down (deviceOnline / carrier). */
-import {at,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
+import {at,type Board,type Cable,type Device,type Endpoint} from './board.ts';
 import {scopeMemo,inBoardScope,withBoardCache} from './hardware.ts';
 /* inside a board cache scope (or for the pinned UI board) the board is one immutable revision: indexes are safe */
 const isPinnedOrScoped=(b:Board)=>inBoardScope(b);
@@ -30,7 +30,6 @@ export const PDU_MODELS:Record<string,{outlets:{conn:'C13'|'C19'|'5-15R'|'L6-30R
 };
 export const isPdu=(d:Pick<Device,'modelKey'>|undefined)=>Boolean(d?.modelKey&&PDU_MODELS[d.modelKey]);
 export const isTerminalServer=(d:Pick<Device,'modelKey'>|undefined)=>d?.modelKey==='opengear-cm8148'||d?.modelKey==='zpe-nodegrid-t48r';
-export const SERIAL_PORTS=48;
 /** Feed (A/B) of a PDU: from its name ("PDU-A", "… B feed") or rack position, default A. */
 export const pduFeed=(d:Pick<Device,'name'>&{zeroU?:Device['zeroU']})=>d.zeroU?(d.zeroU.side==='left'?'A':'B'):/(^|[^a-z])b([^a-z]|$)|feed\s*b|-b$/i.test(d.name)?'B':'A';
 
@@ -177,19 +176,12 @@ export function pduSummary(b:Board,pdu:Device):{feed:'A'|'B';watts:number;inputW
  const pm=PDU_MODELS[pdu.modelKey??''];if(!pm)return;const l=pduLoad(b,pdu),w=l.reduce((t,x)=>t+x.watts,0);
  return {feed:pduFeed(pdu),watts:w,inputW:pm.inputW,pct:Math.round(w/pm.inputW*100),used:l.filter(x=>x.device).length,outlets:l.length};
 }
-/** Reason a device has no carrier because every PSU lacks a powered cord ('' otherwise). */
-export function cordPowerReason(b:Board,d:Device):string{
- const f=psuFeeds(b,d);if(!f||!f.length||f.some(x=>x.fed))return '';
- return `${d.name} has no power: no PSU inlet is corded to a powered PDU outlet.`;
-}
 
 /* ───────── console ───────── */
 /** Where this device's console is cabled from (terminal server port or laptop), if anywhere. */
 export function consoleSource(b:Board,d:Device):{device:Device;port:string;via:string;type:CableType}|undefined{
  for(const c of serviceCables(b))if(c.media==='console')for(const [me,other] of [[c.a,c.b],[c.b,c.a]] as const)if(me.device===d.id&&/^Con\d$/.test(me.port)){const o=at(b,other.device);if(o)return {device:o,port:other.port,type:c.type!,via:`${o.name}${/^Ser/.test(other.port)?` port ${other.port.slice(3)}`:' (USB)'}`};}
 }
-/** Data ports never include service ports: guard for callers that mix them. */
-export const isDataPort=(d:Device,port:string)=>ports(d).includes(port);
 
 /** How a seated power cord is held in its inlet/outlet, as the vendor ships it: Cisco Catalyst PSUs have a wire
     power-cord retainer (C9300 HIG: "thread the cord through the power cord retainer"; 1900 W uses a cable-tie clip),

@@ -38,7 +38,7 @@ def main():
         st.get_by_label('People', exact=True).fill('300'); st.get_by_label('Wired drops', exact=True).fill('260')
         st.get_by_label('Redundancy', exact=True).select_option('none')
         pg.screenshot(path=str(ART / 'atlas-v46-studio-plan.png'))
-        st.get_by_role('button', name='Design it →').click(); pg.wait_for_timeout(300)
+        st.get_by_role('button', name='Design →', exact=True).click(); pg.wait_for_timeout(300)
         expect(st.get_by_role('heading', name='Design', exact=True)).to_be_visible()
         acc = sum(int(t) for t in st.locator('.st-table tr', has_text=re.compile('access switch', re.I)).locator('td.n').all_inner_texts()); assert acc >= 6, acc  # 260 drops
         expect(st.locator('.st-checks li.st-warn')).not_to_have_count(0)

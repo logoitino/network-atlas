@@ -176,4 +176,3 @@ export function planAppHosting(req:PlanRequest):Draft{
  dr.dhcp=[];
  return dr;
 }
-export const APP_HOSTING_DEVICES=['ISP / Internet','EDGE-FW-1','EDGE-FW-2','LEAF-1','LEAF-2','WEB-1','WEB-2','APP-1','APP-2','DB-1','SVC-DNS','MON-1','BASTION-1','OOB-SW','CONSOLE-1'] as const;

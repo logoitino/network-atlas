@@ -1,4 +1,5 @@
 import {serviceProblem} from './service.ts';
+import {breakoutLegLabel} from './cableSpec.ts';
 import {hasMgmtPort,PATCH_SPEC} from './panels.ts';
 import {at,medium,portMedium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
 import type {OpticKind} from './hardware.ts';
@@ -523,7 +524,7 @@ export function setCablePolarity(b:Board,id:string,p:'A'|'B'|'C'):Board{
 }
 
 /** Breakout leg label (same rule as cableSpec.breakoutLegLabel; kept here to avoid an import cycle at load time). */
-const breakoutLegLabel=(legs:number,lane:number)=>legs>4?String.fromCharCode(64+lane):String(lane);
+
 /** TIA-606 label text printed on the flag at each end: the near end reads "<this end> / <far end>"; breakout legs add their leg. */
 export function cableEndLabels(b:Board,c:Cable):[string,string]{
  if(c.label)return [c.label,c.label.split(' / ').reverse().join(' / ')];

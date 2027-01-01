@@ -9,7 +9,6 @@ import {migrateActivity} from '../boardMigrate.ts';
 import {migrateResolve,stampActivity,parseBoard,ports,type Board,type CableType,type Device} from '../board.ts';
 import {createNetRuntime,hostAddressOf} from '../net/engine.ts';
 import {linkDetail} from '../hardware.ts';
-import {realPortName} from '../references.ts';
 import {factoryReset} from '../planner/guide.ts';
 import {runCfg,svc} from '../exercises/kit.ts';
 import type {AppRequest} from '../net/engine.ts';

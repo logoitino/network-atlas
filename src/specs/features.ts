@@ -90,7 +90,6 @@ export const FS_HOME_ROUTER:Record<string,FeatureEntry>={nat:Y(),dhcp:Y(),static
  ips:N('TP-Link HomeShield basic protection only',),url:Y('Parental controls',true),appid:N(),svi:N(),qos:Y('Device QoS',true),ipv6:Y()};
 export const FS_SONIC:Record<string,FeatureEntry>={bgp:Y('FRRouting eBGP / iBGP'),ospf:Y('FRRouting OSPFv2'),static:Y(),ecmp:Y('Wide ECMP'),lldp:Y(),lacp:Y(),ipv6:Y(),svi:Y('VLAN interfaces (VlanN)'),eigrp:N(),hsrp:N(),vrrp:Y(undefined,true),stp:N('Routed L3 Clos fabric — no spanning tree by default'),
  stacking:N(),mlag:Y('MCLAG',true),vxlan:Y('EVPN-VXLAN',true),mpls:N(undefined),nat:N(),qos:Y(),sflow:Y(undefined,true)};
-export const FS_FBOSS=FS_SONIC;
 export const FS_ENDPOINT:Record<string,FeatureEntry>={lldp:Y(undefined,true),dot1x:Y('802.1X supplicant',true),ipv6:Y(),dhcp:N('DHCP client')};
 export const FS_PHONE:Record<string,FeatureEntry>={lldp:Y('LLDP-MED'),cdp:Y(),dot1x:Y('802.1X supplicant'),qos:Y('802.1p/DSCP voice marking'),ipv6:Y()};
 export const FS_AP:Record<string,FeatureEntry>={lldp:Y(),qos:Y('WMM'),dot1x:Y('WPA2/WPA3-Enterprise'),ipv6:Y()};

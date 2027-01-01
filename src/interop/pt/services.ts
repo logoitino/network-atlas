@@ -4,7 +4,7 @@
    USER_ACCOUNT_MNGR accounts, SYSLOG_SERVER, NTP_SERVER, ACS_SERVER (AAA: users, clients, RADIUS settings) and
    EMAIL_SERVER (SMTP/POP3 domain and users). Everything here is read from the element shapes a decoded file shows. */
 import type {NetConfig,DhcpPool} from '../../net/types.ts';
-import {all,kid,kids,mk,txt,type XNode} from './xml.ts';
+import {all,kid,mk,txt,type XNode} from './xml.ts';
 import {poolSpan} from '../../net/dhcpPool.ts';
 
 type Services=NonNullable<NetConfig['services']>;
@@ -106,4 +106,3 @@ export const serviceSummary=(s:Services|undefined,pools:DhcpPool[]=[]):string[]=
  if(s?.email&&(s.email.smtp||s.email.pop3))out.push(`e-mail (${[s.email.smtp&&'SMTP',s.email.pop3&&'POP3'].filter(Boolean).join('/')})`);
  return out;
 };
-export const ptKids=kids;

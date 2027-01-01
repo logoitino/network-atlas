@@ -215,12 +215,9 @@ C('cfg-bfd','Enable BFD on every routed Ethernet/WAN handoff','configure','BCDA'
 C('cfg-netflow-sflow','Flow visibility: NetFlow / IPFIX & sFlow','operate','CDA','i','Run SNMP/gNMI for interface utilization AND NetFlow/IPFIX (routers) or sFlow (switches) so you know WHO is saturating a link.','Counters show a 99 % full link; flow records show the exact 5-tuple source, destination and DSCP causing it.',['Sample 1-in-1000+ on 10G–400G switch ports (sFlow UDP 6343)','Export router flows (UDP 2055/4739) from ingress interfaces only','Include DSCP and BGP next-hop/ASN fields at WAN edges'],[],['Enabling ingress flow export on every hop without deduplicating at the collector'],'netflow ipfix sflow telemetry top talkers',{t:['netflow']});
 C('design-cellular-backup','5G/LTE cellular WAN: true physical diversity','design','OB','i','Back up wired branch fiber with an enterprise 5G/LTE router (Cradlepoint) on a floating higher AD so one street dig cannot sever both links.','Two wired ISPs often enter the building through the same conduit and fail together.',['Floating default route AD 50+ so metered cellular stays standby','Survey RSRP (aim ≥ -90 dBm) and SINR (≥ 15 dB) before mounting','Initiate outbound IPsec VTI from the branch (carrier CGNAT 100.64/10 blocks inbound)'],['RSRP ≥ -80 dBm excellent, -90 good, < -110 poor'],['Mounting cellular antennas inside a subterranean metal MDF closet'],'5g lte cellular wan failover cradlepoint rsrp cgnat',{t:['cellular-wan'],l:['ex:wan-5g-bfd-failover']});
 
-export const CARD_COUNT=()=>CARDS.length;
 
 export const STAGES:Stage[]=['plan','design','materials','build','configure','verify','operate','troubleshoot'];
 export const SCALES:Scale[]=['home','small-office','campus','branch','datacenter','ai-pod'];
-export const STAGE_TITLE:Record<Stage,string>={plan:'Plan',design:'Design',materials:'Materials',build:'Build',configure:'Configure',verify:'Verify',operate:'Operate',troubleshoot:'Troubleshoot'};
-export const SCALE_TITLE:Record<Scale,string>={home:'Home','small-office':'Small office',campus:'Campus',branch:'Branch / WAN',datacenter:'Data center','ai-pod':'AI pod'};
 for(const c of CARDS){const cs=citesFor('handbook',c.id);if(cs.length)c.cite=cs;}
 export const cards=():Card[]=>CARDS;
 export const card=(id:string)=>CARDS.find(c=>c.id===id);

@@ -26,7 +26,7 @@ import type {Board} from '../../board.ts';
 import type {Check} from '../verify.ts';
 import {Kit,fhrpEntry,fhrpName} from '../kit.ts';
 import {draft,mk,typeConfig,ifName,resetP2p,type Draft,type M} from './common.ts';
-import {configure,ROUTED_MODEL,type Vendor} from './dialect.ts';
+import {configure,type Vendor} from './dialect.ts';
 import {createNetRuntime} from '../../net/engine.ts';
 
 export const VL={DATA:10,VOICE:20,DMZ:60,MGMT:99} as const;
@@ -268,4 +268,3 @@ export function planFullBuild(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
     'the DMZ server cannot resolve names through the firewall, or the DMZ reaches more of the inside than DNS')];};
  return Object.assign(dr,{extra});
 }
-export const FULL_BUILD_DEVICES=['ISP','EDGE-RTR','FW-1','DIST-1','DIST-2','ACC-1','SRV-1','PC-1','PHONE-1'] as const;

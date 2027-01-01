@@ -17,7 +17,6 @@ import {isSerialCable,serialDce} from '../cabling.ts';
 import {ping6,traceroute6,v6Of,isV6,v6norm,type Nd6Cache} from './ipv6.ts';
 import {at,ports as catalogPorts} from '../board.ts';
 import {portProfile} from '../switching.ts';
-import {uptimeOf} from '../cli/common.ts';
 import {deviceOnline} from '../hardware.ts';
 import {hash,macFor} from '../portTelemetry.ts';
 import type {PingReply,TraceHop,ArpEntry,IpBriefRow,MacEntry,NetRuntime,PduKind,RouteEntry,SimEvent,SimResult,StpResult} from './types.ts';
@@ -30,7 +29,7 @@ export {osiView,type OsiLayer} from './osi.ts';
 import {limitsOf} from './limits.ts';
 import {ipsecOf,wgOf,ipsecMatch,wgMatch,localIpOf,espOverhead,policyMatches,inPrefixList} from './vpn.ts';
 import type {IpsecTunnel,WgIface,HaCfg} from './types.ts';
-import {faultOn,faultsOf,liveFaults,catalogEntry,injectFault,clearFault,detectFor,symptomOf,symptomLogs,setFaultHidden,FAULT_CATALOG,type Cause,type FaultTarget} from './faults.ts';
+import {faultOn,faultsOf,liveFaults,catalogEntry,injectFault,clearFault,detectFor,symptomOf,symptomLogs,setFaultHidden,type Cause,type FaultTarget} from './faults.ts';
 import {aiJob,type AiJobOpts,type AiJobResult} from './ai.ts';
 import {performanceReport,type PerfReport} from './perf.ts';
 import {simulateTraffic,type Flow,type TrafficResult} from './traffic.ts';
@@ -1133,6 +1132,5 @@ export function createNetRuntime():NetRuntimeX{
 export const routesFor=(b:Board,id:string):RouteEntry[]=>buildCtx(b).rib.get(id)??[];
 export const stpFor=(b:Board):StpResult=>buildCtx(b).stpRes;
 export const ospfNeighborsFor=(b:Board,id:string)=>createNetRuntime().ospfNeighbors(b,id);
-export function resolveName(b:Board,n:string):string|undefined{return createNetRuntime().resolve(b,n);}
 export {isL2Port};
 export type {SimEvent};

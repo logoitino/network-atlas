@@ -310,5 +310,3 @@ export function planCapstone(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
  void req;
  return Object.assign(dr,{extra});
 }
-export const CAPSTONE_DEVICES=['ISP-A','ISP-B','HQ-EDGE-1','HQ-EDGE-2','HQ-CORE-1','HQ-ACC-1','HQ-PC-1','HQ-PHONE-1','HQ-RX-1','RADIUS-1','HQ-WAN-1','PE-1','P-1','PE-2',
- 'BR1-RTR','BR1-SW','BR1-PC-1','BR2-RTR','BR2-SW','BR2-PC-1','DC-BORDER-1','DC-SPINE-1','DC-LEAF-1','DC-LEAF-2','DC-SRV-1','DC-VIDEO-1'] as const;

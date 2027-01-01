@@ -1,6 +1,7 @@
 /* Printable SVG drawings: rack elevations (front + rear, U numbers, labels, power totals) and a clean
    topology diagram (role-coloured icons, cable-type colours, legend, title block). Deterministic. */
 import {at,compactVlans,deviceUnits,rackLabel,rackStandard,type Board} from '../board.ts';
+import {r1} from '../shared/num.ts';
 import {shortIf} from '../net/topology.ts';
 import {portName} from './data.ts';
 import {linkDetail} from '../hardware.ts';
@@ -14,7 +15,7 @@ export const esc=(s:unknown)=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'
 const hex=(n:number)=>'#'+n.toString(16).padStart(6,'0');
 export const cableColor=(t:string|undefined)=>hex((CABLE_COLORS as Record<string,number>)[t??'']??0x6b7280);
 const FONT='font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif"';
-const r1=(n:number)=>Math.round(n*10)/10;
+
 /** Last change on the board (newest cable plug time) as YYYY-MM-DD, so exports stay deterministic. */
 export function boardDate(b:Board):string{const t=Math.max(0,...b.cables.map(c=>c.createdAt??0));return t?new Date(t).toISOString().slice(0,10):'';}
 export type ExportOpts={/** Report date (YYYY-MM-DD). Default: newest cable plug date on the board, so output is deterministic. */date?:string};

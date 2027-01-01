@@ -5,7 +5,6 @@ export type CoachKind='device'|'rack'|'cable:copper'|'cable:fibre'|'cable:dac'|'
 const KEY='atlas.coach.';
 export function coachSeen(k:CoachKind):boolean{try{return window.localStorage.getItem(KEY+k)==='1';}catch{return false;}}
 export function markCoach(k:CoachKind){try{window.localStorage.setItem(KEY+k,'1');}catch{/* private mode: show again next time */}}
-export function resetCoaches(){try{for(const k of Object.keys(window.localStorage))if(k.startsWith(KEY))window.localStorage.removeItem(k);}catch{/* ignore */}}
 
 export const COACH_TEXT:Record<'device'|'rack'|'optic'|'psu',{title:string;body:string}>={
  device:{title:'Placing equipment',body:'Real installs start with a survey: check the rack has free U, rails that fit the depth, two power feeds and front-to-back airflow matching the aisle. Drop on the map, or in Data Center on a green slot.'},

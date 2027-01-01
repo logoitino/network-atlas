@@ -3,6 +3,7 @@
    calculator and the design-issue checker. Coordinates are metres relative to the site origin (x east, y south).
    Teaching values — see catalog.ts for sources and `approx` flags. */
 import {PDU_MODELS,isPdu,pduFeed} from '../service.ts';
+import {r1,r2} from '../shared/num.ts';
 import {SPECS} from '../specs/data.ts';
 import {withBoardCache,cableReachM} from '../hardware.ts';
 import {QSFP_OPTICS,QSFP_OPTIC_KEYS,opticReachOn} from '../optics.ts';
@@ -56,7 +57,7 @@ export type DcModel={/** Operator setpoints / alarm thresholds for facility unit
  facility?:DcFacility;
  /** Commissioning (bring-up) test results, keyed by test id; `fp` = design fingerprint the test ran against. */bringup?:{tests:Record<string,{pass:boolean;at:number;fp:string;details:string[]}>}};
 
-const r1=(n:number)=>Math.round(n*10)/10,r2=(n:number)=>Math.round(n*100)/100;
+
 const ROW_LETTERS='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 export const COLD_AISLE_M=1.2,HOT_AISLE_M=1.2,END_AISLE_M=2.4,WALL_M=1.8,TRAY_HEIGHT_M=2.75;
 const uid=(p:string)=>`${p}-${Math.random().toString(36).slice(2,8)}`;

@@ -1,5 +1,5 @@
 import type {Exercise} from './types.ts';
-import {board,dev,host,wire,pass,fail,problems,reach,type ExerciseModule} from './kit.ts';
+import {board,dev,wire,pass,fail,problems,reach,type ExerciseModule} from './kit.ts';
 
 const M24='255.255.255.0',P30='255.255.255.252';
 export const exercise:Exercise={

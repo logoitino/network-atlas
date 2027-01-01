@@ -124,4 +124,3 @@ export function planMplsL3vpn(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
    chk('PE-1 carries both customers\' 10.2.0.0/24 as separate VPNv4 routes (two route distinguishers)',new Set(vpn.map(r=>r.rd)).size===2,`${vpn.length} VPNv4 route(s) for 10.2.0.0/24`)];};
  return Object.assign(dr,{extra});
 }
-export const MPLS_L3VPN_DEVICES=['PE-1','P-1','PE-2','RED-CE-1','RED-CE-2','BLUE-CE-1','BLUE-CE-2','RED-PC-1','RED-PC-2','BLUE-PC-1','BLUE-PC-2'] as const;

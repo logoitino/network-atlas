@@ -1,10 +1,11 @@
 /* v42: floor-plan group edits for the Select tool — move whole rows by tile steps, delete cabinet positions.
    A cabinet position lives in its row (positions are contiguous), so dragging selected cabinets moves the rows that hold them. */
 import type {Board} from '../board.ts';
+import {overlaps as overlap} from './model.ts';
 import {allSlots,dcSite,layoutTrays,readDc,resizePlant,rowRect,withDc,COLD_AISLE_M,HOT_AISLE_M,type DcHall,type DcModel,type DcRow,type Rect} from './model.ts';
 
 export const TILE_M=.6;
-const overlap=(a:Rect,b:Rect)=>a.x<b.x+b.w-1e-6&&b.x<a.x+a.w-1e-6&&a.y<b.y+b.d-1e-6&&b.y<a.y+a.d-1e-6;
+
 const aisles=(r:DcRow,dx=0,dy=0):Rect[]=>{const rr=rowRect(r),x=rr.x+dx,y=rr.y+dy,fy=r.facing==='south'?y+rr.d:y-COLD_AISLE_M,by=r.facing==='south'?y-HOT_AISLE_M:y+rr.d;
  return [{x:x-.6,y:fy,w:rr.w+1.2,d:COLD_AISLE_M},{x:x-.6,y:by,w:rr.w+1.2,d:HOT_AISLE_M}];};
 /** Rows (by hall) holding these slot ids. */

@@ -2,7 +2,7 @@
    DcModel.setpoints keyed by unit id ('ups', 'generator', 'chiller' for plant-level units; CRAH / CDU / PDU ids for
    floor units). The DCIM model reads them through `sp()`; defaults reproduce the un-tuned design. */
 import type {Board} from '../board.ts';
-import {dcSite,readDc,withDc,type DcModel} from './model.ts';
+import {withDc,type DcModel} from './model.ts';
 
 export type UnitKind='ups'|'generator'|'chiller'|'switchgear'|'crah'|'cdu'|'pdu'|'rpp'|'busway';
 export type SetpointDef={key:string;label:string;kind:'number'|'bool'|'select';unit?:string;min?:number;max?:number;step?:number;options?:{value:string;label:string}[];def:number|boolean|string;
@@ -59,4 +59,3 @@ export function setSetpoint(board:Board,siteId:string,id:string,kind:UnitKind,ke
   m.setpoints={...(m.setpoints??{})};for(const x of ids)m.setpoints[x]={...(m.setpoints[x]??{}),[key]:val};});
 }
 export function resetSetpoints(board:Board,siteId:string,id:string):Board{return withDc(board,siteId,m=>{if(m.setpoints){const {[id]:_x,...rest}=m.setpoints;m.setpoints=rest;}});}
-export const setpointsOf=(board:Board,siteId:string)=>readDc(dcSite(board,siteId))?.setpoints??{};

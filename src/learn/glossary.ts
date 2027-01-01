@@ -135,6 +135,5 @@ export function firstUse(texts:string[]):GlossEntry[][]{
  const seen=new Set<string>();
  return texts.map(t=>glossTerms(t).filter(g=>{if(seen.has(g.term))return false;seen.add(g.term);return true;}));
 }
-export const glossFor=(term:string)=>GLOSSARY.find(d=>d.term.toLowerCase()===term.toLowerCase()||d.re.test(term));
 /** Glosses for build-guide steps (title + why + click lines), first use only — feed them to the step's concept chips. */
 export const guideGlosses=(steps:{title:string;why:string;ui?:string[]}[])=>firstUse(steps.map(s=>[s.title,s.why,...(s.ui??[])].join(' ')));

@@ -66,8 +66,6 @@ const Q=(d:Device):Record<(typeof STEPS)[number],string>=>({
  mgmtMask:'    Subnet mask for this interface [255.255.255.0] : ',
  choice:'',
 });
-/** Prompt text for the current setup step. */
-export function setupPrompt(d:Device,st:SetupState):string{return Q(d)[STEPS[st.step]];}
 
 /** Advance the setup wizard with one answer. Returns the updated board/session and the console text. */
 export function runSetup(b:Board,d:Device,s:CliSession&{setup?:SetupState},raw:string):{board:Board;session:CliSession&{setup?:SetupState};output:string;replay?:boolean}{

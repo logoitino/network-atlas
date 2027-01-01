@@ -24,7 +24,6 @@ export const v6norm=(s:string)=>{const h=v6parse(s);return h?v6fmt(h):s.toLowerC
 export function v6net(addr:string,len:number):string{const h=v6parse(addr)!;const o=h.map((x,i)=>{const bits=Math.max(0,Math.min(16,len-i*16));return bits===16?x:bits===0?0:x&((0xffff<<(16-bits))&0xffff);});return v6fmt(o);}
 export const v6in=(addr:string,prefix:string,len:number)=>{const a=v6parse(addr);if(!a)return false;return v6net(addr,len)===v6net(prefix,len);};
 export const isLinkLocal=(a:string)=>/^fe[89ab]/i.test(v6norm(a));
-export const isMulticast6=(a:string)=>/^ff/i.test(v6norm(a));
 /** modified EUI-64 interface identifier from a MAC (insert FFFE, flip the universal/local bit) */
 export function eui64(mac:string):number[]{const b=mac.replace(/[^0-9a-f]/gi,'').match(/../g)!.map(x=>parseInt(x,16));b[0]^=0x02;return [(b[0]<<8)|b[1],(b[2]<<8)|0xff,(0xfe<<8)|b[3],(b[4]<<8)|b[5]];}
 export const withIid=(prefix:string,iid:number[])=>{const p=v6parse(prefix)!;return v6fmt([...p.slice(0,4),...iid]);};

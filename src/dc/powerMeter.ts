@@ -2,6 +2,8 @@
    the facility panel (dc/devicePower deviceFacility) and the Anatomy LEDs (anatomy ledState), so a PDU whose panel lights
    Overload can't show a green "load normal" STATUS LED. Kept light on purpose: anatomy imports it, so no dc/model here. Pure. */
 import type {Board,Device} from '../board.ts';
+import {isPowerShelf} from '../power.ts';
+import {r0,r1} from '../shared/num.ts';
 import {PDU_MODELS,pduFeed,pduLoad} from '../service.ts';
 import {HPR_SHELF_W,ORV3_SHELF_W,devicePower,powerProfile,rectifierEfficiency} from '../power.ts';
 import {deviceOnline} from '../hardware.ts';
@@ -15,8 +17,8 @@ export const PDU_BREAKER_A:Record<string,number>={'pdu-0u-ap8868':35,'pdu-1u-c13
 export const PDU_SP_DEF={warnPct:80,critPct:90,imbalancePct:20},SHELF_SP_DEF={voutV:51,n1:true,psuMask:6,otC:75};
 type Fac={facility?:Record<string,number|boolean|string>};
 const sp=<T,>(d:Device,key:string,def:T):T=>{const v=(d as Device&Fac).facility?.[key];return (v!==undefined?v:def) as T;};
-const r0=(x:number)=>Math.round(x),r1=(x:number)=>Math.round(x*10)/10;
-export const isPowerShelf=(d:Pick<Device,'modelKey'>)=>d.modelKey==='orv3-power-shelf'||d.modelKey==='gb300-power-shelf';
+
+export {isPowerShelf};
 type AlarmIn=Omit<Alarm,'source'>;
 
 /** Rack PDU meter: per-phase and per-bank currents against the breakers, and the alarms they raise. */

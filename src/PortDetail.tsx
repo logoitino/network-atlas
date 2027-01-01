@@ -1,15 +1,13 @@
 import {useLayoutEffect,useRef,useState} from 'react';
 import {PortCard,PortCardTip,type PortAction} from './ui/portview/PortCard';
 import type {NetRuntime} from './net/types';
-import {at,cableLabel,ports,type Board,type Device} from './board';
+import {at,ports,type Board,type Device} from './board';
 import {realPortName} from './references';
 import {panelSpec} from './panels';
 import {portTraffic} from './ui/TrafficPanel';
 import {devicePower} from './power';
-import {explainEndpoint} from './explain';
-import {deviceHealth,fmtCount,fmtMac,fmtRate,poeSummary,portStat,type PortStat} from './portTelemetry';
+import {deviceHealth,poeSummary,type PortStat} from './portTelemetry';
 
-const STATE_TXT:Record<PortStat['state'],string>={up:'Up',down:'Down (no carrier)',disabled:'Admin down',notconnect:'Not connected',off:'No power'};
 export const stateClass=(s:PortStat['state'])=>s==='up'?'st-up':s==='down'?'st-down':s==='notconnect'?'st-idle':'st-off';
 
 /** Hover tooltip for a single port (v40: the pro-grade PortCard). `x,y` is the card's anchor point as before (above the port, or

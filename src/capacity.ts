@@ -25,7 +25,7 @@ const NET=new Set(['switch','router','firewall']);
 /** PD draw per data sheet; a switch's budget is spent in PSE class watts (src/planner/poe.ts, audit A306). */
 const drawOf=(d:Device)=>PD_W[String(d.modelKey)]??(d.kind==='workstation'&&/camera/i.test(d.name)?12.95:0);
 const reservedOf=(d:Device)=>pseWattsFor(drawOf(d),PD_CLASS[String(d.modelKey)]);
-const rate=(d:Device,p:string)=>{try{return portMaxRate(d,p)||1000;}catch{return 1000;}};
+export const rate=(d:Device,p:string)=>{try{return portMaxRate(d,p)||1000;}catch{return 1000;}};
 /** Tier rank: lower = closer to the core. Uplinks go to a lower rank. */
 function rank(b:Board,d:Device):number{
  if(d.kind==='router'||d.kind==='firewall')return 0;

@@ -37,9 +37,9 @@ function cableVlan(b:Board,c:Cable):{vlan?:number;trunk:boolean}{
 }
 /* v49: colour by VLAN / subnet / VRF from ONE colour-blind-safe palette (Okabe–Ito + Tol) with a dash pattern as a second cue;
    each distinct value on the board gets the next palette slot (sorted), so the map, the legend and 3D agree. */
-const SEG_PALETTE=['#0072B2','#E69F00','#009E73','#CC79A7','#D55E00','#56B4E9','#332288','#117733','#882255','#999933','#44AA99','#AA4499'];
-const SEG_DASH=['','8 3','2 3','10 3 2 3','5 5','1 3','12 4','4 2 1 2'];
-const segStyle=(i:number)=>({color:SEG_PALETTE[i%SEG_PALETTE.length],dash:SEG_DASH[Math.floor(i/SEG_PALETTE.length)%SEG_DASH.length]||undefined});
+export const SEG_PALETTE=['#0072B2','#E69F00','#009E73','#CC79A7','#D55E00','#56B4E9','#332288','#117733','#882255','#999933','#44AA99','#AA4499'];
+export const SEG_DASH=['','8 3','2 3','10 3 2 3','5 5','1 3','12 4','4 2 1 2'];
+export const segStyle=(i:number)=>({color:SEG_PALETTE[i%SEG_PALETTE.length],dash:SEG_DASH[Math.floor(i/SEG_PALETTE.length)%SEG_DASH.length]||undefined});
 const ip2n=(ip:string)=>ip.split('.').reduce((a,x)=>(a*256+(Number(x)&255))>>>0,0),n2ip=(n:number)=>[24,16,8,0].map(k=>(n>>>k)&255).join('.');
 const prefixLen=(mask:string)=>ip2n(mask).toString(2).replace(/0+$/,'').length;
 function netOf(ip?:string,mask?:string):string|undefined{if(!ip||!mask||!/^\d+\.\d+\.\d+\.\d+$/.test(ip)||!/^\d+\.\d+\.\d+\.\d+$/.test(mask))return;const m=ip2n(mask);return `${n2ip((ip2n(ip)&m)>>>0)}/${prefixLen(mask)}`;}

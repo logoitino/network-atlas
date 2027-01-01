@@ -1,5 +1,5 @@
 import {sameNet} from './net/ip.ts';
-import {at,blank,catalog,make,ports,type Board,type Cable,type Device,type Endpoint,type PortProfile} from './board.ts';
+import {at,blank,make,ports,type Board,type Cable,type Device,type Endpoint,type PortProfile} from './board.ts';
 import {portProfile} from './switching.ts';
 
 export const sameEndpoint=(a:Endpoint,b:Endpoint)=>a.device===b.device&&a.port===b.port;
@@ -77,11 +77,6 @@ export function nextPracticeConfig(b:Board):Endpoint|undefined{
  return undefined;
 }
 
-/** Schematic port anchors, not to-scale hardware drawings. Lines and hit targets use the same coordinates. */
-export function diagramPortOffset(d:Device,port:string):[number,number]{
- const all=catalog[d.kind].ports as readonly string[],i=all.indexOf(port);
- return [(i-(all.length-1)/2)*19,24];
-}
 
 export function cableLegend(c:Cable){
  if(c.type==='sfp28-dac')return 'dac';

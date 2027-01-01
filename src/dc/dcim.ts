@@ -4,6 +4,7 @@
    Physics are first-order teaching models (sensible heat Q = ρ·cp·V̇·ΔT, Peukert-style battery runtime,
    80 PLUS-style PSU efficiency, Magnus dew point); constants are noted where used. */
 import {deviceUnits,rackStandard,type Board,type Device} from '../board.ts';
+import {r0,r1,r2} from '../shared/num.ts';
 import {devicePower,powerProfile} from '../power.ts';
 import {fanBays,psuBays,withBoardCache} from '../hardware.ts';
 import {CDUS,LIQUID,CHILLERS,COOLING_TYPES,COOLING_UNITS,DISTRIBUTION,ECONOMISERS,GENERATORS,RACK_PDUS,TOPOLOGIES,UPS_UNITS,type RackPdu} from './catalog.ts';
@@ -49,7 +50,7 @@ export const ASHRAE_ALARM={recommendedC:27,A1C:32,A2C:35} as const;
 
 // ───────────────────────────── small math
 const clamp=(v:number,a:number,b:number)=>Math.max(a,Math.min(b,v));
-const r1=(n:number)=>Math.round(n*10)/10,r2=(n:number)=>Math.round(n*100)/100,r0=Math.round;
+
 const hash=(s:string)=>{let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0)/4294967295;};
 /** Smooth deterministic noise in [-1,1] for a key over time (two blended hashes per minute). */
 const noise=(k:string,t:number)=>{const m=Math.floor(t/60),f=t/60-m,a=hash(k+m)*2-1,b=hash(k+(m+1))*2-1;return a+(b-a)*(f*f*(3-2*f));};
@@ -453,7 +454,6 @@ export function powerPath(board:Board,site:Site|string,deviceId:string,tel:Telem
  });
 }
 export type {DcModel};
-export const rowOfRack=(m:DcModel,rackId:string)=>allSlots(m).find(p=>p.slot.rackId===rackId)?.row;
 export {rowRect};
 
 // ───────────────────────────── performance factors / failure causes

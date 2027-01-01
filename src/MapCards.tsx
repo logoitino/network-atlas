@@ -4,7 +4,7 @@ import {modulesForKind,slotModule,vendorCheck,opticLine} from './opticsCatalog';
 import {memo} from 'react';
 import {portDisplayName} from './portNames';
 import {hasFacilityPanel} from './dc/devicePower';
-import {at,blank,make,carrier,cableLabel,cableTypesForPair,CABLE_TYPES,endpointConnectorText,medium,ports,type Board,type CableType,type Device,type Endpoint,type Kind,type PortProfile} from './board';
+import {at,blank,make,carrier,cableLabel,cableTypesForPair,CABLE_TYPES,endpointConnectorText,ports,type Board,type CableType,type Device,type Endpoint,type Kind,type PortProfile} from './board';
 import {portMedium} from './board';
 import {deviceOnline,linkDetail,portOptic,transceivers,type OpticKind} from './hardware';
 import {opticsForPort} from './hardware';

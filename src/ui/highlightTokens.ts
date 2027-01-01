@@ -1,3 +1,4 @@
+import {SEG_PALETTE,SEG_DASH,segStyle} from '../cableColors.ts';
 /* v49 — ONE highlight system for the app.
    Tokens (CSS custom properties on :root) drive every highlight: 2D map selection / hover / multi-select / guide targets /
    problems / tour pulses / traced paths, the world city (world agent's --atlas-hl-* contract) and the 3D/faceplate ports
@@ -54,7 +55,5 @@ export function applyHighlight(s:HlSettings,persist=true){
 export function initHighlight(){applyHighlight(loadHighlight(),false);}
 
 /* ── Colour by VLAN / subnet / VRF: one colour-blind-safe palette with a dash pattern as a second cue ── */
-export const SEG_PALETTE=['#0072B2','#E69F00','#009E73','#CC79A7','#D55E00','#56B4E9','#332288','#117733','#882255','#999933','#44AA99','#AA4499'];
-export const SEG_DASH=['','8 3','2 3','10 3 2 3','5 5','1 3','12 4','4 2 1 2'];
+export {SEG_PALETTE,SEG_DASH,segStyle};
 /** A stable colour + dash for the n-th distinct segment value (index in a sorted list), so the legend and the map agree. */
-export const segStyle=(i:number)=>({color:SEG_PALETTE[i%SEG_PALETTE.length],dash:SEG_DASH[Math.floor(i/SEG_PALETTE.length)%SEG_DASH.length]||undefined});

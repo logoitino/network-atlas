@@ -139,4 +139,3 @@ export function planColoMmr(req:PlanRequest):Draft{
  void req;
  return dr;
 }
-export const COLO_DEVICES=['CARRIER-1','CARRIER-2','MMR-PANEL','CAGE-PANEL','EDGE-RTR-1','EDGE-RTR-2','CAGE-FW','CAGE-LEAF-1','CAGE-LEAF-2','CAGE-SRV-1','CAGE-SRV-2'] as const;

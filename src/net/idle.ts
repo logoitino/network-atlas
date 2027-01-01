@@ -30,9 +30,3 @@ export function createAnalysis(board:Board,sel:Parameters<typeof nextBestActions
   step(budgetMs=8){if(cancelled||phase==='done')return snap();slices++;useBoardForRender(board); /* the analysed board is an immutable revision: share caches across slices */const t0=now();do unit();while((phase as AnalysisPhase)!=='done'&&now()-t0<budgetMs);return snap();}};}
 
 type IdleDeadline={timeRemaining():number;didTimeout?:boolean};
-/** Run an analysis in browser idle time (requestIdleCallback when present, else a 0 ms timer); onUpdate gets each snapshot. */
-export function runAnalysisIdle(board:Board,opts:{sel?:Parameters<typeof nextBestActions>[1];budgetMs?:number;onUpdate?:(s:AnalysisSnapshot)=>void}={}):{cancel():void;done:Promise<AnalysisSnapshot>}{
- const a=createAnalysis(board,opts.sel);const g=globalThis as unknown as {requestIdleCallback?:(cb:(d:IdleDeadline)=>void,o?:{timeout:number})=>number;setTimeout:(f:()=>void,ms:number)=>unknown};
- const done=new Promise<AnalysisSnapshot>(res=>{const tick=(d?:IdleDeadline)=>{if(a.done){res(a.snapshot());return;}const budget=Math.max(2,Math.min(opts.budgetMs??8,d?d.timeRemaining():8));const s=a.step(budget);opts.onUpdate?.(s);if(s.done)res(s);else sched();};
-  const sched=()=>g.requestIdleCallback?g.requestIdleCallback(tick,{timeout:200}):g.setTimeout(()=>tick(),0);sched();});
- return {cancel:()=>a.cancel(),done};}

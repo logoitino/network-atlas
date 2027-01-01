@@ -3,7 +3,7 @@ import {CopyButton} from './ui/CopyButton';
 import {powerProfile} from './power';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {at,carrier,CABLE_TYPES,ports,type Board,type CableType,type Device} from './board';
-import {deviceOnline,hasDualPsu,psuPair,psuBays} from './hardware';
+import {deviceOnline,psuBays} from './hardware';
 import {deviceModelLabel} from './references';
 import {portProfile} from './switching';
 import {type GuideView,deviceChecklist,TRAY,type GuideAction,type GuideCommands,type Suggestion} from './liveGuide';

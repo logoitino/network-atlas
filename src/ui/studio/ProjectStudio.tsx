@@ -2,7 +2,9 @@
    home to a data center. Left stepper Plan → Design → Materials → Build → Execute → Handover; each step works on the same
    project (saved locally), opens the planned network in the Builder / Diagram / Data Center / World, and links to the
    Field Handbook for the why. Data: studioData.ts (planner's studio.ts + learn's handbook.ts when they land). */
+import {StudioSwitch} from './StudioSwitch.tsx';
 import {useLayoutEffect,useEffect,useMemo,useState} from 'react';
+import {slugOr} from '../../shared/text.ts';
 import {useSessionField} from '../../motion/useSessionField.ts';
 import {PHASES,studio,handbook,defaultRequirements,smartFor,inferredFor,typicalUsers,type Phase,type Requirements,type Scale,type CheckStatus,type Mop} from './studioData.ts';
 import {requestRun,openHandbook,requestLink} from './bridge.ts';
@@ -90,7 +92,7 @@ export function ProjectStudio({onNavigate,phase,onPhase,onOpenPlans}:{onNavigate
  return <main className={`studio${hb?' with-hb':''}`} aria-label="Project Studio">
   <aside className="st-rail" aria-label="Project steps">
    <header><small>Project</small><strong title={r.name}>{r.name||'Untitled project'}</strong><span className="st-scale">{scaleLabel}</span>
-    {onOpenPlans&&<div className="st-mode-seg" role="group" aria-label="Studio workspace"><button type="button" aria-pressed={true}>Studio</button><button type="button" aria-pressed={false} onClick={onOpenPlans} title="Open Floor Plans & Low-Voltage Takeoff (#plans)">Floor Plans</button></div>}
+    {onOpenPlans&&<StudioSwitch at="studio" onGo={onOpenPlans}/>}
    </header>
    <ol className="st-steps">{PHASES.map((s,i)=><li key={s.id}><button type="button" aria-current={s.id===p.step?'step':undefined} className={`st-step ${stepState(s.id)}`} onClick={()=>go(s.id)} title={`${s.label} (${i+1})`}>
     <span className="st-num" aria-hidden="true">{stepState(s.id)==='done'?'✓':i+1}</span><span><b>{s.label}</b><small>{s.id==='build'?`${doneN}/${allTasks.length} checks`:s.id==='execute'?`${mopDoneN}/${mopN.length} steps`:s.id==='design'?`${design.checks.filter(c=>c.status==='pass').length}/${design.checks.length} checks pass`:s.id==='materials'?`${est.totalLines} lines · ${formatMoney(est.grandTotal)}`:''}</small></span></button></li>)}</ol>
@@ -108,7 +110,6 @@ export function ProjectStudio({onNavigate,phase,onPhase,onOpenPlans}:{onNavigate
      <fieldset className="st-wide st-scales"><legend>1 · What are you building?</legend>{SCALES.map(s=><label key={s.id} className={r.scale===s.id?'on':''}><input type="radio" name="scale" checked={r.scale===s.id} onChange={()=>setReq({scale:s.id})}/><b>{s.label}</b><small>{s.hint}</small></label>)}</fieldset>
      <label><span>2 · How many people?</span><input aria-label="People" type="number" min={1} value={r.users} onChange={e=>setReq({users:Math.max(1,+e.target.value)})}/></label>
      <label><span>3 · Any vendor preference?</span><select aria-label="Vendor" value={r.vendor} onChange={e=>setReq({vendor:e.target.value as Requirements['vendor']})}><option value="any">No preference</option><option value="cisco">Cisco</option><option value="arista">Arista</option><option value="juniper">Juniper</option><option value="aruba">HPE Aruba</option></select></label>
-     <div className="st-actions st-wide"><button type="button" className="primary" disabled={!r.name} onClick={()=>go('design')}>Design it →</button>{onOpenPlans&&<button type="button" onClick={onOpenPlans} title="Calibrate 2D floor plans, trace walls, stamp APs/drops & calculate cable takeoff">Floor Plans &amp; Takeoff</button>}</div>
      <details className="st-wide st-more" open={moreOpen} onToggle={e=>setMoreOpen((e.currentTarget as HTMLDetailsElement).open)}><summary>More options — {inferred.length} chosen for you, each with why</summary>
       <div className="st-form st-more-fields">
      <label className="st-wide"><span>Project name</span><input aria-label="Project name" value={r.name} onChange={e=>setReq({name:e.target.value})} required aria-invalid={!r.name||undefined}/>{!r.name&&<span className="field-error">Give the project a name.</span>}</label>
@@ -146,10 +147,9 @@ export function ProjectStudio({onNavigate,phase,onPhase,onOpenPlans}:{onNavigate
     {p.step==='materials'&&<div className="st-card"><h3>Materials <small>{materials.reduce((a,m)=>a+m.qty,0)} items · Est. {formatMoney(est.grandTotal)}</small></h3>
      <table className="st-table"><thead><tr><th>Item</th><th>Qty</th><th>Category</th><th>Why this</th><th aria-label="Handbook"/></tr></thead><tbody>{materials.filter(m=>!studioFilter.trim()||matchSearch(studioFilter,m.item,`${m.category} ${m.why}`)>=0).map(m=><tr key={m.item}><td>{m.item}</td><td className="n">{m.qty} {m.unit}</td><td><span className={`st-cat c-${m.category}`}>{m.category}</span></td><td>{m.why}</td><td>{m.handbook&&<button type="button" className="ghost" onClick={()=>openHandbook(m.handbook)}>Handbook</button>}</td></tr>)}</tbody></table>
      <div className="st-actions">
-      <button type="button" onClick={()=>download(`${slug(r.name)}-materials.csv`,'text/csv',['Item,Qty,Unit,Category,Why',...materials.map(m=>[m.item,m.qty,m.unit,m.category,m.why].map(csv).join(','))].join('\n'))}>Export CSV</button>
-      <button type="button" onClick={()=>downloadBytes(`${slug(r.name)}-estimate-logistics.pdf`,'application/pdf',buildEstimatePdf(pdfInput))}>Export PDF (.pdf)</button>
+      <button type="button" onClick={()=>download(`${slug(r.name)}-materials.csv`,'text/csv',['Item,Qty,Unit,Category,Why',...materials.map(m=>[m.item,m.qty,m.unit,m.category,m.why].map(csv).join(','))].join('\n'))}>Export materials list (.csv)</button>
      </div></div>}
-    {p.step==='materials'&&<ConstructionLogistics plan={p.logistics} onChange={logistics=>set({logistics})} materials={materials} view="materials" onGoBuild={()=>go('build')} projectName={r.name} scaleLabel={scaleLabel} vendorLabel={r.vendor} estimateCtx={estCtx} onDownloadText={download} onDownloadBytes={downloadBytes}/>}
+    {p.step==='materials'&&<ConstructionLogistics plan={p.logistics} onChange={logistics=>set({logistics})} materials={materials} view="materials" projectName={r.name} scaleLabel={scaleLabel} vendorLabel={r.vendor} estimateCtx={estCtx} onDownloadText={download} onDownloadBytes={downloadBytes}/>}
     {p.step==='build'&&<ConstructionLogistics plan={p.logistics} onChange={logistics=>set({logistics})} materials={materials} view="build"/>}
     {p.step==='build'&&<div className="st-board">{phases.map(ph=>{const tasks=studioFilter.trim()?ph.tasks.filter(t=>matchSearch(studioFilter,`${ph.title} ${t.title}`,`${t.role??''} ${t.checklist.join(' ')}`)>=0):ph.tasks;if(studioFilter.trim()&&!tasks.length)return null;const keys=ph.tasks.flatMap(t=>t.checklist.map((_,i)=>`${ph.id}/${t.id}/${i}`)),n=keys.filter(k=>p.done[k]).length;
      return <section key={ph.id} className="st-col" aria-label={ph.title}><header><b>{ph.title}</b><small>{n}/{keys.length}{ph.hours?` · ${ph.hours} h`:''}</small><progress max={keys.length} value={n}/></header>
@@ -188,7 +188,7 @@ function MopCard({m,done,onDone,onRun,open}:{m:Mop;done:Record<string,boolean>;o
    {s.verify?.some(v=>!CLI.test(v))?<ul className="st-mop-checks">{s.verify.filter(v=>!CLI.test(v)).map((v,j)=><li key={j}>☐ {v}</li>)}</ul>:null}</li>;})}</ol></details>;
 }
 
-const slug=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'project';
+const slug=(s:string)=>slugOr(s,'project');
 const csv=(v:unknown)=>{const s=String(v);return /[",\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s;};
 function downloadBytes(name:string,type:string,data:Uint8Array){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data as BlobPart],{type}));a.download=name;document.body.appendChild(a);a.click();window.setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},0);}
 function download(name:string,type:string,text:string){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();window.setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},0);}

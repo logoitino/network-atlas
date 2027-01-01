@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import type {Board,Device} from '../board';
+import type {Device} from '../board';
 import type {NetConfig} from '../net/types';
 import {okIp} from './ConfigTab';
 

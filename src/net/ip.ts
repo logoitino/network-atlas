@@ -7,7 +7,6 @@ export const maskLen=(m:string)=>{let n=ip2n(m),c=0;while(n){c+=n&1;n>>>=1;}retu
 export const lenMask=(len:number)=>n2ip(len<=0?0:(0xffffffff<<(32-len))>>>0);
 export const netOf=(ip:string,mask:string)=>n2ip((ip2n(ip)&ip2n(mask))>>>0);
 export const sameNet=(a:string,b:string,mask:string)=>(((ip2n(a)^ip2n(b))&ip2n(mask))>>>0)===0;
-export const inPrefix=(ip:string,prefix:string,mask:string)=>sameNet(ip,prefix,mask);
 export const wildcardMatch=(ip:string,net:string,wc:string)=>{const care=(~ip2n(wc))>>>0;return ((ip2n(ip)&care)>>>0)===((ip2n(net)&care)>>>0);};
 export const broadcastOf=(ip:string,mask:string)=>n2ip(((ip2n(ip)&ip2n(mask))|(~ip2n(mask)>>>0))>>>0);
 /** Classful default mask when a host has an address but no mask. */

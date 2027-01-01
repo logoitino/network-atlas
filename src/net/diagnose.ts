@@ -6,6 +6,7 @@
    a pure `apply` ("fix it for me", also the test oracle) and a verify step. inferGoals proposes the expectations a free
    build most likely has, so "Check my setup" needs no typing. */
 import type {Board,Device,Cable} from '../board.ts';
+import {wildOf as wild} from '../shared/num.ts';
 import {at,ports,cableTypesForPair,type CableType} from '../board.ts';
 import {plugCable} from '../liveGuide.ts';
 import {linkDetail} from '../hardware.ts';
@@ -48,13 +49,13 @@ const LAYER_RANK:Record<Layer,number>={power:0,physical:1,datalink:2,network:3,t
 
 // ------------------------------------------------------------------ helpers
 const clone=(b:Board):Board=>structuredClone(b);
-const edit=(id:string,f:(d:Device)=>void)=>(b:Board):Board=>{const x=clone(b);const d=x.devices.find(y=>y.id===id);if(d)f(d);return x;};
+export const edit=(id:string,f:(d:Device)=>void)=>(b:Board):Board=>{const x=clone(b);const d=x.devices.find(y=>y.id===id);if(d)f(d);return x;};
 const net=(d:Device)=>(d.net??=({} as NonNullable<Device['net']>));
 const cableAtP=(b:Board,dev:string,p:string):Cable|undefined=>b.cables.find(c=>(c.a.device===dev&&c.a.port===p)||(c.b.device===dev&&c.b.port===p));
-const cablesOf=(b:Board,dev:string)=>b.cables.filter(c=>c.a.device===dev||c.b.device===dev);
+export const cablesOf=(b:Board,dev:string)=>b.cables.filter(c=>c.a.device===dev||c.b.device===dev);
 const farOf=(c:Cable,dev:string,p?:string)=>c.a.device===dev&&(!p||c.a.port===p)?c.b:c.a;
 const pn=(d:Device,p:string)=>{try{return shortIf(ifName(d,p));}catch{return portDisplayName(d,p);}};
-const wild=(m:string)=>m.split('.').map(x=>255-Number(x)).join('.');
+
 const isPriv=(ip:string)=>/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
 
 /** the address a device answers on (host address / lease, else its first up interface) */

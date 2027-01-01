@@ -50,5 +50,3 @@ export const scaleBucket=(k:number)=>Math.pow(2,Math.round(Math.log2(Math.max(1e
 let gestureOn=false;const idleQ:(()=>void)[]=[];
 export const gestureActive=()=>gestureOn;
 export function setGestureActive(v:boolean){if(gestureOn===v)return;gestureOn=v;if(!v){const q=idleQ.splice(0);for(const f of q)f();}}
-/** run now, or right after the current gesture settles */
-export function whenIdle(f:()=>void){if(gestureOn)idleQ.push(f);else f();}

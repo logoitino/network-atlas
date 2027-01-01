@@ -2,6 +2,7 @@
    natural build order (physical → identity → L2 → L3 → services → verify → save → improve). Reuses the
    Network Doctor for overlapping checks. Pure and deterministic. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
+import {edit,ifc,shortName as short} from './doctor.ts';
 import {hiddenGiveaway} from './faults.ts';
 import {mgmtOf} from './mgmt.ts';
 import {broadcastFrom} from './topology.ts';
@@ -14,7 +15,7 @@ import {at,ports,cableTypesForPair} from '../board.ts';
 import {linkDetail,deviceOnline,withBoardCache} from '../hardware.ts';
 import {plugCable} from '../liveGuide.ts';
 import {portProfile} from '../switching.ts';
-import type {NetRuntime,NetConfig,IfaceCfg} from './types.ts';
+import type {NetRuntime,NetConfig} from './types.ts';
 import {providerOwned} from './topology.ts';
 import {buildCtx,deliver,ifName,isHostDev,isRouterDev,isL2Port,hostAddressOf,BCAST,type Ctx,type L3If} from './topology.ts';
 import {diagnose,type Finding} from './doctor.ts';
@@ -27,10 +28,10 @@ export type Advice={id:string;title:string;why:string;kind:'setup'|'fix'|'verify
 type A=Advice&{involves?:string[]};
 
 const clone=(b:Board):Board=>JSON.parse(JSON.stringify(b));
-const edit=(id:string,fn:(d:Device,b:Board)=>void)=>(b:Board)=>{const c=clone(b),d=c.devices.find(x=>x.id===id);if(d)fn(d,c);return c;};
+
 const netOf_=(d:Device):NetConfig=>(d.net??=({} as NetConfig));
-const ifc=(d:Device,p:string):IfaceCfg=>{const n=netOf_(d);n.ifaces??={};return (n.ifaces[p]??={});};
-const short=(d:Device,p:string)=>ifName(d,p).replace(/^GigabitEthernet/,'Gi').replace(/^TenGigabitEthernet/,'Te');
+
+
 const cut=(s:string,n=60)=>s.length<=n?s:s.slice(0,n-1)+'…';
 const firstSentence=(s:string)=>{const m=/^(.+?[.!?])(\s|$)/.exec(s);return m?m[1]:s;};
 const IDENTITY=/^(design:hostname|sec:enable-secret)/;
@@ -85,7 +86,6 @@ function forManagement(b:Board,a:Advice):Advice|undefined{
  return out;}
 /** Physical-path advice (src/path/* registers here when it lands); built-in rules cover copper reach and down-shift. */
 let pathAdvisor:((b:Board)=>Advice[])|undefined;
-export function usePathAdvisor(fn:((b:Board)=>Advice[])|undefined){pathAdvisor=fn;}
 function physicalAdvice(board:Board,c:Ctx):A[]{const out:A[]=[];
  for(const l of c.links){if(l.stack||l.wifi||l.cables.length!==1)continue;const r=l.reason??'';const m=/copper run of (\d+) m exceeds/.exec(r),ds=/beyond 55 m \((\d+) m\)/.exec(r);
   if(m||ds){const lenM=Number((m??ds)![1]),fibreA=ports(l.a.dev).some(p=>p.startsWith('Fo')),fibreB=ports(l.b.dev).some(p=>p.startsWith('Fo'));

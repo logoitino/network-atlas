@@ -118,4 +118,3 @@ export function realPortName(d:D,slot:string):string{
  const mapped=physicalPortForSlot(d,slot);return mapped?.label??portDisplayName(d as never,slot,'long'); /* never the slot id (src/portNames.ts) */
 }
 export function compactPortName(label:string):string{return label.replaceAll('GigabitEthernet','Gi').replaceAll('TenGigabitEthernet','Te').replaceAll('Ethernet1/','Eth1/');}
-export function portLabelForSlot(d:D,slot:string):string{return `${realPortName(d,slot)} · ${/^(Cu|Fo)\d+$/.test(slot)?'simulator link':''}`.trim();}

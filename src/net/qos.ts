@@ -13,7 +13,6 @@ import type {Flow,FlowResult,TrafficResult} from './traffic.ts';
 
 export const DSCP_NAMES:Record<string,number>={default:0,ef:46,af11:10,af12:12,af13:14,af21:18,af22:20,af23:22,af31:26,af32:28,af33:30,af41:34,af42:36,af43:38,cs0:0,cs1:8,cs2:16,cs3:24,cs4:32,cs5:40,cs6:48,cs7:56};
 export const dscpOf=(v:string|number|undefined):number=>typeof v==='number'?v:v===undefined?0:DSCP_NAMES[v.toLowerCase()]??(Number(v)||0);
-export const dscpName=(n:number)=>Object.entries(DSCP_NAMES).find(([k,v])=>v===n&&!k.startsWith('cs0'))?.[0]??String(n);
 type Pk={dscp:number;proto:Flow['proto'];dport?:number;src?:string;dst?:string};
 function matches(d:Device,cm:QosClassMap,p:Pk):boolean{const one=(m:QosClassMap['match'][number])=>{
   if('any' in m)return true;if('dscp' in m)return m.dscp.some(x=>dscpOf(x)===p.dscp);if('precedence' in m)return m.precedence.includes(p.dscp>>3);if('cos' in m)return m.cos.includes(p.dscp>>3);

@@ -5,7 +5,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import type {Board} from '../board.ts';
 import {CDUS} from './catalog.ts';
-import {allSlots,crahRect,rowRect,routeSlots,COLD_AISLE_M,HOT_AISLE_M,type DcHall,type DcModel,type PlacedSlot,type Pt} from './model.ts';
+import {allSlots,crahRect,rowRect,routeSlots,COLD_AISLE_M,HOT_AISLE_M,type DcModel,type PlacedSlot,type Pt} from './model.ts';
 
 import {alongPath,buildSteps,rollInPath,rollProgress} from './buildseq.ts';
 export {buildSteps};

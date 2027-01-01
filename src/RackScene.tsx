@@ -16,7 +16,7 @@ import {minBendM} from './cableSpec';
 import {curveMinRadius,BEND_WARNINGS} from './sceneCableAnchors';
 const BEND_GEO=new T.SphereGeometry(.012,10,8),BEND_MAT=new T.MeshBasicMaterial({color:0xef4444});
 import {cableEndLabels} from './cabling';
-import {CABLE_STYLE,BREAKOUT,breakoutHead} from './cabling';
+import {BREAKOUT,breakoutHead} from './cabling';
 import {applyPortLive,disposeGroup} from './chassis';
 import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
@@ -446,22 +446,6 @@ function projectAnchor(id:string,center:T.Vector3,halfH:number,cam:T.Camera,cont
 
 /** WASD/arrows, Q/E, F and 1–6/0 now come from the shared CameraRig (focus the 3D view); kept as a no-op for callers. */
 function attachCameraPanKeys(_cam:T.PerspectiveCamera,_controls:RigControls){return ()=>{};
-}
-function legacyPanKeys(cam:T.PerspectiveCamera,controls:RigControls){
- const onKey=(e:KeyboardEvent)=>{
-  const tag=(document.activeElement?.tagName||'').toUpperCase();
-  if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA')return;
-  const key=e.key.toLowerCase();
-  if(!['w','a','s','d'].includes(key))return;
-  const forward=new T.Vector3();cam.getWorldDirection(forward);forward.y=0;
-  if(forward.lengthSq()<1e-4)forward.set(0,0,-1);else forward.normalize();
-  const right=new T.Vector3().crossVectors(forward,new T.Vector3(0,1,0)).normalize();
-  const step=.75;
-  const delta=key==='w'?forward.multiplyScalar(step):key==='s'?forward.multiplyScalar(-step):key==='d'?right.multiplyScalar(step):right.multiplyScalar(-step);
-  cam.position.add(delta);controls.target.add(delta);controls.update();
- };
- window.addEventListener('keydown',onKey);
- return()=>window.removeEventListener('keydown',onKey);
 }
 
 /** Push overlay props into the live guide layer without rebuilding the scene. */

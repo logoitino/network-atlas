@@ -6,7 +6,7 @@ export const references={
 export type Reference=keyof typeof references;
 export function isReference(v:unknown):v is Reference{return typeof v==='string'&&Object.hasOwn(references,v);}
 
-import {panelSpec,usesPanelPorts,mgmtCliName} from './panels.ts';
+import {usesPanelPorts,mgmtCliName} from './panels.ts';
 import {faceLabel,genericPortName} from './portNames.ts';
 import type {Device} from './board.ts';
 export type ApplianceKind='switch'|'router'|'server'|'patch'|'workstation'|'firewall'|'ap'|'phone'|'power';
@@ -153,29 +153,8 @@ export function realPortName(d:{kind:ApplianceKind;reference?:Reference;modelKey
  return port==='Cu1'?'eth0':port;
 }
 
-export function physicalPortNames(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel}):string[]{
- if(usesPanelPorts(d))return panelSpec(d).jacks.filter(j=>j.type!=='usb'&&j.type!=='blank'&&j.conn!=='management').map(j=>j.label);
- if(d.kind==='switch'){
-  if(d.reference==='nexus-93180yc-fx3')return [...Array.from({length:48},(_,i)=>`Ethernet1/${i+1}`),...Array.from({length:6},(_,i)=>`Ethernet1/${i+49}`)];
-  if(d.reference==='qfx5120-48y')return [...Array.from({length:48},(_,i)=>`xe-0/0/${i}`),...Array.from({length:8},(_,i)=>`et-0/0/${i+48}`)];
-  if(d.reference==='cx-8325-jl625a')return [...Array.from({length:48},(_,i)=>`1/1/${i+1}`),...Array.from({length:8},(_,i)=>`1/1/${i+49}`)];
-  return [...Array.from({length:48},(_,i)=>`GigabitEthernet1/0/${i+1}`),...Array.from({length:4},(_,i)=>`TenGigabitEthernet1/1/${i+1}`)];
- }
- return portsForDevice(d.kind).map(p=>realPortName(d,p));
-}
 
-function portsForDevice(kind:ApplianceKind):string[]{
- return kind==='switch'?['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']:
- kind==='router'?['Cu1','Cu2','Fo1','Fo2']:
- kind==='server'?['Cu1','Cu2','Fo1']:
- kind==='firewall'?['Cu1','Cu2','Fo1']:
- kind==='patch'?['Fo1','Fo2']:kind==='power'?[]:['Cu1'];
-}
 
-export function shortPortTag(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel},port:string):string{
- const full=realPortName(d,port);
- return full.replace('xe-0/0/','xe0/').replace('et-0/0/','et0/').replace('Gi1/0/','G1/').replace('Te1/1/','T1/').replace('Gi0/0/','G0/').replace('Te0/0/','T0/').replace('LC-0','LC');
-}
 
 export type InternalPartInfo={id:string;label:string;role:string};
 

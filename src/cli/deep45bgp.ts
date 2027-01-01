@@ -8,7 +8,7 @@ export type DeepApi={confG:Any;ifG:Any;execG:Any;xG:Any;bgpG:Any;rtrG:Any;edit:A
 export type BgpPath={multipath?:boolean;local?:boolean;nextHop:string;metric?:number;localPref?:number;weight?:number;asPath:number[];origin:'i'|'e'|'?';communities?:string[];ibgp?:boolean;fromRrClient?:boolean;originator?:string;clusterList?:string[];valid?:boolean;best?:boolean;reason?:string;from?:string;routerId?:string;igpMetric?:number};
 export type BgpRow={prefix:string;len:number;paths:BgpPath[]};
 const COMM=/^(\d+:\d+|internet|no-export|no-advertise|local-AS|none)$/;
-const cur=(c:Any):{name:string;seq:number}|undefined=>{const m=/^rmap:(.+):(\d+)$/.exec(String(c.s.cobj??''));return m?{name:m[1],seq:Number(m[2])}:undefined;};
+import {cur} from './pbr.ts';
 export function bgpTableOf(c:Any,vrf?:string):BgpRow[]|undefined{const f=(c.rt as Any)?.bgpTable;if(!f)return undefined;try{return f.call(c.rt,c.b,c.d.id,vrf) as BgpRow[];}catch{return undefined;}}
 
 export function registerDeepBgp(A:DeepApi){const {bgpG,xG,confG,execG,edit,ok,caretFor}=A;

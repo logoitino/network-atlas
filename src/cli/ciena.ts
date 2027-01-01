@@ -7,7 +7,7 @@
      `show inventory`, `show interface`, `show optical-power`, `show roadm connections`, `show alarms`.
    - `polatis-7000n` (Polatis Series 7000n DirectLight piezoelectric OCS): `admin@<host>>`, `show system`,
      `show cross-connects`, `show port-power`, `connect <in> <out>`, `disconnect <port>`. */
-import {portStat,fmtMac,macFor} from '../portTelemetry.ts';
+import {portStat,fmtMac} from '../portTelemetry.ts';
 import {portOptic,deviceOnline} from '../hardware.ts';
 import {portMedium,type Board,type Device,type PortProfile} from '../board.ts';
 import type {NetRuntime} from '../net/types.ts';

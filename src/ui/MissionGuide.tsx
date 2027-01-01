@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
 import type {LearnerLevel} from '../learn/levels';
 import type {GuideTarget} from '../learn/howto';
-import {mission,startMission,milestoneState,doThisStep,missionDone,boardOf,syncBoard,showMe,explain,newStuck,noteProgress,noteCliError,noteCheckFail,stuckReason,nextHelp,narrate,whyNotWorking,cliFor,prepareAll,setGuidance,stepView,revealHint,coachFailure,coachCheck,type MissionRun,type Help,type Walk,type Guidance,type RefusedCoaching,type CheckCoaching} from '../learn/mission';
+import {mission,startMission,milestoneState,doThisStep,missionDone,boardOf,syncBoard,showMe,explain,newStuck,noteProgress,noteCliError,noteCheckFail,stuckReason,nextHelp,narrate,cliFor,prepareAll,setGuidance,stepView,revealHint,coachFailure,coachCheck,type MissionRun,type Help,type Walk,type Guidance,type RefusedCoaching,type CheckCoaching} from '../learn/mission';
 import {onCliFailure} from '../cli/failure';
 import './mission-guide.css';
 

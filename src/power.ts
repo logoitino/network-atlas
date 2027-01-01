@@ -60,8 +60,6 @@ for(const [k,p] of Object.entries(POWER)){
 export const KIND_MODEL:Record<Device['kind'],string>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841',power:'orv3-power-shelf'};
 /** Models whose PSU is internal and fixed (not field-replaceable, no hot-swap bays). */
 export const FIXED_PSU=new Set(['cradlepoint-e3000','udr7','ex2300-48p','cx6100-48g','opengear-cm8148','zpe-nodegrid-t48r','ciena-3803-mtl','fpr-1140','udm-pro-max','usw-pro-aggregation','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-lite-16-poe','unvr','unvr-pro','fs-148f-poe']);
-/** Default PSU part number per model (datasheet). */
-export const PSU_PID:Record<string,string>={'c9200l-24p-4x':'PWR-C5-600WAC','c9200-48p':'PWR-C6-1KWAC','c9300-48p':'PWR-C1-715WAC-P','c9300x-48hx':'PWR-C1-1900WAC-P'};
 export const powerProfile=(d:Pick<Device,'kind'|'reference'|'modelKey'>):PowerProfile=>POWER[d.reference??d.modelKey??KIND_MODEL[d.kind]]??POWER[KIND_MODEL[d.kind]];
 
 /** `shelf`: a rack power shelf's share of the busbar load (output), its AC input and conversion efficiency. */
@@ -70,7 +68,7 @@ export type ShelfLoad={outputW:number;inputW:number;lossW:number;efficiencyPct:n
 /** Draw of one device. `traffic` 0..1 moves the draw from typical toward max; powered-off or PSU-less devices draw 0. */
 export function devicePower(d:Device,o:{traffic?:number;board?:Board}={}):DevicePower{
  const p=powerProfile(d),t=Math.min(1,Math.max(0,o.traffic??0));
- if(o.board&&isShelf(d)){const s=shelfLoad(o.board,d,o);return {typicalW:0,maxW:0,actualW:s?s.lossW:0,psus:{count:p.psuCount,installed:psuBays(d).filter(b=>b.ok).length,ratingW:p.psuW,redundant:true},feed:p.feed,illustrative:true,...(s?{shelf:s}:{})};}
+ if(o.board&&isPowerShelf(d)){const s=shelfLoad(o.board,d,o);return {typicalW:0,maxW:0,actualW:s?s.lossW:0,psus:{count:p.psuCount,installed:psuBays(d).filter(b=>b.ok).length,ratingW:p.psuW,redundant:true},feed:p.feed,illustrative:true,...(s?{shelf:s}:{})};}
  const installed=psuBays(d).filter(b=>b.ok).length;
  const on=d.kind==='patch'?false:deviceOnline(d);
  const actualW=on?Math.round((p.typicalW+(p.maxW-p.typicalW)*t)*10)/10:0;
@@ -172,13 +170,14 @@ export function rackLiquid(board:Board,rackId:string,o:{supplyC?:number;traffic?
  return {liquidKW:Math.round(liquidW/100)/10,airKW:Math.round(airW/100)/10,flowLpm:Math.round(flow),supplyC,returnC,trays:devs.length,warnings};
 }
 
-const isShelf=(d:Pick<Device,'modelKey'>)=>d.modelKey==='orv3-power-shelf'||d.modelKey==='gb300-power-shelf';
+/** an Open Rack power shelf */
+export const isPowerShelf=(d:Pick<Device,'modelKey'>)=>d.modelKey==='orv3-power-shelf'||d.modelKey==='gb300-power-shelf';
 /** Titanium-class rectifier efficiency vs load (approx): 94 % at 10 %, 96 % at 20 %, 97.5 % at 50 %, 97 % at 100 %. */
 export function rectifierEfficiency(loadFrac:number):number{const pts:[number,number][]=[[0,.9],[.1,.94],[.2,.96],[.5,.975],[1,.97]];const x=Math.max(0,Math.min(1,loadFrac));for(let i=1;i<pts.length;i++)if(x<=pts[i][0]){const [x0,y0]=pts[i-1],[x1,y1]=pts[i];return y0+(y1-y0)*(x-x0)/(x1-x0);}return .97;}
 /** A power shelf's share of its rack's busbar load: shelves share the load equally (active current sharing). */
 export function shelfLoad(board:Board,d:Device,o:{traffic?:number}={}):ShelfLoad|undefined{
- if(!isShelf(d)||!d.rack)return;
- const devs=board.devices.filter(x=>x.rack===d.rack&&deviceUnits(x)>0),shelves=devs.filter(x=>isShelf(x)&&x.power&&deviceOnline(x));
+ if(!isPowerShelf(d)||!d.rack)return;
+ const devs=board.devices.filter(x=>x.rack===d.rack&&deviceUnits(x)>0),shelves=devs.filter(x=>isPowerShelf(x)&&x.power&&deviceOnline(x));
  if(!d.power||!shelves.some(x=>x.id===d.id))return {outputW:0,inputW:0,lossW:0,efficiencyPct:0,loadPct:0,sharePct:0,shelves:shelves.length,capacityW:d.modelKey==='gb300-power-shelf'?HPR_SHELF_W:ORV3_SHELF_W};
  const bus=devs.reduce((t,x)=>{const p=powerProfile(x);return p.feed==='busbar'?t+devicePower(x,o).actualW:t;},0);
  const cap=d.modelKey==='gb300-power-shelf'?HPR_SHELF_W:ORV3_SHELF_W,outputW=Math.round(bus/shelves.length),eff=rectifierEfficiency(outputW/cap),inputW=Math.round(outputW/eff);

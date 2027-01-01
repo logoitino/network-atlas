@@ -64,8 +64,6 @@ export const feature=(id:string)=>byId.get(id);
 const word=(s:SimStatus)=>s==='simulated'?'simulated':s==='partial'?'partly simulated':'not simulated';
 /** Plain-English limitation lines (partial + not simulated) for reports. */
 export function limitationLines():string[]{return FEATURES.filter(f=>f.status!=='simulated').map(f=>`${f.feature}: ${word(f.status)}${f.detail?` — ${f.detail}`:''}`);}
-/** Plain-English list of what the simulator models. */
-export function simulatedLines():string[]{return FEATURES.filter(f=>f.status==='simulated').map(f=>f.feature);}
 /** One-line status of a feature ("VLANs, …: simulated in Network Atlas."). */
 export function statusLine(id:string):string{const f=byId.get(id);return f?`${f.feature}: ${word(f.status)} in Network Atlas.`:'';}
 /** The registry feature a config line belongs to, when that feature is not (fully) simulated. */

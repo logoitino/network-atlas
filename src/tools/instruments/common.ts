@@ -2,6 +2,7 @@
    cable run, terminations, lengths, optics and faults the engine already models and returns an honest, simulated
    reading (never a real measurement). Standards cited per instrument. */
 import {at,type Board,type Cable,type Device,type Endpoint} from '../../board.ts';
+import {r1,r2} from '../../shared/num.ts';
 import {patchPartner} from '../../panels.ts';
 import {cableLength} from '../../path/lengths.ts';
 import {portTitle} from '../../portNames.ts';
@@ -33,6 +34,6 @@ export function traceRun(b:Board,cableId:string):Run|undefined{
 export const hopName=(h:RunHop)=>portTitle(h.device,h.port);
 /** Deterministic 0–1 from a string (stable per cable so a re-test reads the same). */
 export function frac(s:string):number{let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return ((h>>>0)%10000)/10000;}
-export const r1=(n:number)=>Math.round(n*10)/10,r2=(n:number)=>Math.round(n*100)/100;
+export {r1,r2};
 export const isDirtyEnd=(d:Device,p:string)=>Boolean((d as {hw?:{dirty?:Record<string,boolean>}}).hw?.dirty?.[p]);
 export const damageOf=(c:Cable)=>(c as unknown as {damage?:{lossDb?:number;bend?:boolean;break?:boolean;atM?:number}}).damage;

@@ -35,6 +35,5 @@ export const TOUR_STEPS:TourStep[]=[
  {id:'export',target:'.menu-bar .menu-top:nth-child(1) > [role="menuitem"]',title:'Export (Ctrl+E)',placement:'bottom',action:'Open File → Project details & export…',
   body:'Export your design: diagrams, bill of materials, cabling schedule and device configs.'},
 ];
-export const tourStep=(id:string)=>TOUR_STEPS.find(s=>s.id===id);
 /** Footer line for every tour card (v33 A22): how to leave. */
 export const TOUR_FOOTER='Esc to exit';

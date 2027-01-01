@@ -3,7 +3,6 @@
 import type {Markup,PlanPt,PlanSheet,RoomKind} from './types.ts';
 
 const R=(x:number,y:number,w:number,h:number):PlanPt[]=>[{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}];
-export const SAMPLE_PX_PER_M=20;
 
 export function sampleSheet(id='sample',floor=1):PlanSheet{
  const k=20,m:Markup[]=[];let n=0;const nid=()=>`s${++n}`;

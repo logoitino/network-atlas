@@ -2,6 +2,7 @@
    BGP with policy, PIM, 802.1X …) once; a dialect writes the lines that vendor's CLI takes, and typeConfig types them.
    Lines are always the vendor's real syntax, so the guide's replay rebuilds the device from its own running-config. */
 import type {Kit} from '../kit.ts';
+import {ip2n} from '../../shared/num.ts';
 import {typeConfig,ifName} from './common.ts';
 
 export type Vendor='cisco'|'arista'|'juniper';
@@ -74,5 +75,4 @@ function junos(k:Kit,id:string,s:DeviceSpec):string[]{
  if(s.multicast)L.push(`set protocols pim rp static address ${s.multicast.rp}`,...s.ifaces.filter(f=>f.pim).map(f=>`set protocols pim interface ${unit(f.port)} mode sparse`),...(s.loopback?['set protocols pim interface lo0.0 mode sparse']:[]),...s.ifaces.filter(f=>f.igmp).map(f=>`set protocols igmp interface ${unit(f.port)} version 2`));
  return L;
 }
-const ip2n=(ip:string)=>ip.split('.').reduce((a,o)=>a*256+Number(o),0);
 const inNet=(ip:string,net:string,len:number)=>{const m=len===0?0:Math.floor(ip2n(ip)/2**(32-len)),n=len===0?0:Math.floor(ip2n(net)/2**(32-len));return m===n;};

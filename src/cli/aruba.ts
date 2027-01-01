@@ -3,7 +3,7 @@
    Writes the shared NetConfig / portProfiles so the engine behaves exactly as for the other vendors. */
 import {arubaFw,cxBoot,cxBanks} from './fwvendors.ts';
 import {snapDevice,restoreDevice} from './savecfg.ts';
-import {runningImage,imagesFor,fwState} from './firmware.ts';
+import {runningImage,fwState} from './firmware.ts';
 import {keepBaseline,saveStartup,eraseStartup,bootFromStartup} from './startup.ts';
 import {xcvrType,stpInstance} from './show.ts';
 import {bgpNeighbors} from '../net/features.ts';

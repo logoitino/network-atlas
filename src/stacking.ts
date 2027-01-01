@@ -1,4 +1,4 @@
-import {at,catalog,deviceUnits,mountIssue,MAX_X,MAX_Y,type Board,type Device} from './board.ts';
+import {at,deviceUnits,mountIssue,MAX_X,MAX_Y,type Board,type Device} from './board.ts';
 import {deviceOnline} from './hardware.ts';
 
 export const MAX_STACK=8;

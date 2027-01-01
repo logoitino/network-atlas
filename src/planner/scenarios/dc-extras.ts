@@ -3,7 +3,7 @@
    Both take the fabric `planDataCenter` already builds (racks, leaves, spines, border leaves, OOB, A/B power, BGP
    underlay) and add what the scenario is actually about, so the how-to guides teach the overlay and the back-end
    fabric rather than re-teaching a Clos. */
-import type {Board,Device} from '../../board.ts';
+import type {Board} from '../../board.ts';
 import type {Check} from '../verify.ts';
 import type {Draft} from '../campus.ts';
 import type {PlanRequest} from '../types.ts';
@@ -77,4 +77,4 @@ export function aiPod(d:Built,req:PlanRequest):Built{
  if(req.budget!=='high')d.warnings.push('An AI pod is normally specified at the top of the range: pick the High budget for the faster rack switch and uplinks.');
  return d;
 }
-export const _models=(b:Board):Device[]=>b.devices; // (kept for tests that assert catalog-only models)
+ // (kept for tests that assert catalog-only models)

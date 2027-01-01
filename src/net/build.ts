@@ -4,7 +4,7 @@
 import type {Board,Device,PortProfile} from '../board.ts';
 import {ports} from '../board.ts';
 import type {NetConfig,IfaceCfg,DhcpPool,Acl,HaCfg} from './types.ts';
-import {topoKey,revFps,buildCtx,ifName,isHostDev,voiceOf,hasRadio,stpIsMst,type Ctx,type Link} from './topology.ts';
+import {revFps,buildCtx,ifName,isHostDev,voiceOf,hasRadio,stpIsMst,type Ctx,type Link} from './topology.ts';
 import {flavorOf} from '../cli/common.ts';
 import {portProfile} from '../switching.ts';
 import {ifExtra} from './features.ts';

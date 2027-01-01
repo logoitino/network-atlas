@@ -98,4 +98,3 @@ export function planMulticastVideo(req:PlanRequest):Draft&{extra:(b:Board)=>Chec
    chk('R2 holds multicast state for 239.1.1.1',mr.some(m=>m.group===GROUP),'no (*,G) or (S,G) on R2')];};
  return Object.assign(dr,{extra});
 }
-export const MULTICAST_DEVICES=['SRC-1','R1','RP-1','R2','R3','SW-2','SW-3','RX-1','RX-2','PC-NOJOIN'] as const;

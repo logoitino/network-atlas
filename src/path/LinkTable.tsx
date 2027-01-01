@@ -1,5 +1,6 @@
 /* "Lengths & reach" table for the whole board — mount in the export dialog: <LinkTable board={board} onFocus={…}/> */
 import {useMemo,useState} from 'react';
+import {fmtMetres as fmtM} from '../shared/num.ts';
 import type {Board} from '../board.ts';
 import {rateLabel} from '../portTelemetry.ts';
 import {linkTable,linkTableCsv,linkTableSummary,type LinkRow} from './linkTable.ts';
@@ -7,7 +8,7 @@ import './path.css';
 
 type SortKey='from'|'to'|'type'|'lengthM'|'speedMbps'|'reachPct'|'marginDb'|'poeDropV'|'verdict';
 const RANK={fail:0,warn:1,unknown:2,pass:3} as const;
-const fmtM=(m:number)=>m>=1000?`${(m/1000).toFixed(2)} km`:`${m.toFixed(m<10?1:0)} m`;
+
 
 export default function LinkTable({board,onFocus,fileName='lengths-and-reach.csv'}:{board:Board;onFocus?:(deviceId:string)=>void;fileName?:string}){
  const rows=useMemo(()=>linkTable(board),[board]);

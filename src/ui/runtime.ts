@@ -20,5 +20,4 @@ export function abortHostPending(id:string):boolean{
  if(Object.keys(next).length)hostSessions.set(id,next);else hostSessions.delete(id);
  return true;
 }
-export const resetHostSession=(id:string)=>hostSessions.delete(id);
 void runHostCommand;

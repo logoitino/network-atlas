@@ -1,7 +1,8 @@
 /* Design data views over a board: bill of materials, IP plan, interface addresses, cabling schedule,
    VLAN list and per-device configuration files. All pure and deterministic (no clocks, no random ids):
    rows are ordered by device name and port order, never by internal ids. */
-import {CABLE_TYPES,at,deviceUnits,floorRows,ports,rackLabel,rackStandard,rackRow,type Board,type Cable,type CableType,type Device} from '../board.ts';
+import {CABLE_TYPES,at,deviceUnits,ports,rackLabel,rackStandard,type Board,type Cable,type CableType,type Device} from '../board.ts';
+import {ip2n,n2ip} from '../shared/num.ts';
 import {hasDualPsu,linkDetail,portOptic,psuBays,transceivers,type OpticKind} from '../hardware.ts';
 import {moduleInstalled,moduleSlots} from '../anatomy.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
@@ -22,8 +23,6 @@ import {cableLength} from '../path/lengths.ts';
 import {poolSpan} from '../net/dhcpPool.ts';
 
 const byName=(a:Device,b:Device)=>a.name.localeCompare(b.name,'en',{numeric:true})||a.id.localeCompare(b.id);
-const ip2n=(ip:string)=>ip.split('.').reduce((a,o)=>a*256+Number(o),0);
-const n2ip=(n:number)=>[24,16,8,0].map(s=>Math.floor(n/2**s)%256).join('.');
 const maskLen=(m:string)=>{const s=ip2n(m).toString(2).padStart(32,'0'),i=s.indexOf('0');return i<0?32:i;};
 const isIp=(s:unknown):s is string=>typeof s==='string'&&/^(\d{1,3}\.){3}\d{1,3}$/.test(s)&&s.split('.').every(o=>Number(o)<=255);
 const netOf=(ip:string,len:number)=>{const size=2**(32-len);return n2ip(Math.floor(ip2n(ip)/size)*size);};

@@ -164,5 +164,3 @@ export function recordExamResults(results:readonly {trackId:string;id:string;rig
  for(const r of results){const rest=(m[r.trackId]??[]).filter(x=>x!==r.id);m[r.trackId]=r.right?rest:[...rest,r.id].slice(-MAX_SEEN_PER_TRACK);}
  try{localStorage.setItem(MISSED_KEY,JSON.stringify(m));}catch{/* sandboxed */}
 }
-/** Test helper and "start over". */
-export function resetMissedExamIds():void{memMissed={};try{localStorage.removeItem(MISSED_KEY);}catch{/* sandboxed */}}

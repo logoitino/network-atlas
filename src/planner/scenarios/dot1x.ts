@@ -143,4 +143,3 @@ export function planDot1xNac(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
    chk(`PC-2: rejected and placed in the guest / auth-fail VLAN ${VL.GUEST}`,Boolean(g&&g.vlan===VL.GUEST),g?`${g.method} ${g.status} VLAN ${g.vlan??'—'} (${g.reason})`:'no session')];};
  return Object.assign(dr,{extra});
 }
-export const DOT1X_NAC_DEVICES=['CORE-1','ACC-1','RADIUS-1','SRV-1','PC-1','PC-2','PHONE-1','PRN-1'] as const;

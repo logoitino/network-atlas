@@ -131,4 +131,3 @@ export function planBgpTe(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
    chk('Route reflection: CORE-1 learns 8.8.8.8 from a reflector (originator and cluster list set)',Boolean(rr&&rr.ibgp&&(rr.originator||rr.clusterList?.length)),rr?`originator ${rr.originator??'none'}, cluster ${rr.clusterList?.join(',')||'none'}`:'no route to 8.8.8.8')];};
  return Object.assign(dr,{extra});
 }
-export const BGP_TE_DEVICES=['ISP-A','ISP-B','INET','EDGE-A','EDGE-B','RR-1','RR-2','CORE-1','HOST-1'] as const;

@@ -895,8 +895,6 @@ function rearPsuLayout(d:D,s:PanelSpec):'left'|'right'|'split'|'split-rev'{const
 const NO_REAR_SERVICE=new Set(['ms120-48lp','mx68','pdu-1u-nema','cx6100-48g','c8300-2n2s-4t2x','cradlepoint-e3000','mikrotik-ccr2004-16g-2s']);
 const noRearSvc=(d:D)=>NO_REAR_SERVICE.has(d.modelKey??(d.kind==='router'&&!d.reference?'c8300-2n2s-4t2x':''));
 export const STACK_FAMILY:Record<string,string>={'c9300-48p':'StackWise-480','c9300x-48hx':'StackWise-1T','c9200-48p':'StackWise-160','ex4300-48p':'Virtual Chassis (QSFP+ VC ports)'};
-/** StackPower connectors (C9300 / C9300X rear, beside the StackWise ports): power sharing across a stack. */
-export const STACKPOWER:Extra[]=[{kind:'module',x:18,y:2,w:11,h:8,fill:'#3d4a57',text:'SP1',label:'StackPower 1 (CAB-SPWR cable)'},{kind:'module',x:31,y:2,w:11,h:8,fill:'#3d4a57',text:'SP2',label:'StackPower 2 (CAB-SPWR cable)'}];
 /** C9300 front, left to right (Cisco C9300 HIG Figure 1): Beacon LED in the UID button, the status LED column
     (SYST, ACTV, STCK, SPED, PoE — Tables 4–8) with the MODE button under it, then the USB mini-B console and USB-A. */
 const C9300_LEDS:Extra[]=[{kind:'led',x:-164,y:-3,w:4,h:4,fill:'#3b82f6',label:'BEACON'},
@@ -1055,8 +1053,6 @@ export function mpoPolarity(method:'A'|'B'|'C'):{map:number[];trunk:string;patch
  if(method==='B')return {map:p.map(n=>13-n),trunk:'Type B (key-up to key-up, reversed 1→12)',patchCords:'A-to-B duplex cords at both ends',note:'The flip happens in the trunk; also used for parallel optics (SR4/DR4) end-to-end.'};
  return {map:p.map(n=>n%2?n+1:n-1),trunk:'Type C (key-up to key-down, pair-flipped 1→2, 2→1 …)',patchCords:'A-to-B duplex cords at both ends',note:'The flip happens pair-wise in the trunk; not usable for parallel optics.'};
 }
-/** Duplex polarity: an A-to-B patch cord lands Tx (position A) on the far Rx (position B). */
-export const DUPLEX_POLARITY='A→B: position A at one end is position B at the other, so transmit always meets receive.';
 
 /* ───────────── v29 AI systems: NVIDIA GB300 NVL72 trays, Spectrum-X SN5600, Quantum-X800 Q3400 ─────────────
    Public NVIDIA material (GB300 NVL72 product page, ConnectX-8 / BlueField-3 / SN5600 / Q3400 datasheets).
@@ -1346,7 +1342,6 @@ const UBQ_RESET=(x:number,y:number):Extra=>({kind:'button',x,y,w:3,h:3,fill:'#9a
 /** 0.96" LCM status display of the UniFi desktop gateways (UCG-Ultra / UCG-Max / UDR7 / UX7 tech specs). */
 /** The real front of a UniFi desk gateway: the 0.96" status display (LCM) and the logo; the ports are on the back. */
 const UBQ_FRONT=()=>({view:'Front · status display',extras:[{kind:'module' as const,x:-9,y:-8,w:18,h:16,fill:'#0f1b24',text:'',label:'0.96" status display (LCM)'},{kind:'text' as const,x:-8,y:10,w:16,h:5,text:'UniFi'}],note:'Front: the 0.96" status display; all ports, power and the reset button are on the back.'});
-const UBQ_LCM=(x:number,y=-8,w=18,h=16):Extra=>({kind:'module',x,y,w,h,fill:'#0f1b24',text:'',label:'0.96" status display (LCM)'});
 /* QA40c (part C) legends: Wedge 100S system LEDs are Power + Heartbeat (Edgecore Wedge 100-32X datasheet); SN5600's 4th LED is the
    blue UID (NVIDIA SN5400/SN5600 QSG LED table); DL380 Gen11 rear UID LED (HPE QuickSpecs); single-LED UniFi desk units say STATUS. */
 Object.assign(LEGEND,{'wedge100s-32x':['PWR','HB'],'sn5600':['STATUS','FAN','PSU','UID'],'dl380-g11':['UID'],

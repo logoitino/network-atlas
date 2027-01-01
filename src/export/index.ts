@@ -9,7 +9,7 @@ import {ROLE_STYLE,deviceRole,type Role} from '../roles.ts';
 import {diagnose,type Diagnosis} from '../net/doctor.ts';
 import {bom,cablingSchedule,deviceConfigs,interfaceTable,ipPlan,vlanTable,type Bom} from './data.ts';
 import {esc,rackElevationsSVG,titleOf,topologySVG,type ExportOpts} from './svg.ts';
-import {csv,zip} from './files.ts';
+import {csv} from './files.ts';
 
 export {bom,cablingSchedule,deviceConfigs,interfaceTable,ipPlan,vlanTable,cableLengthM} from './data.ts';
 export type {Bom,BomRow,IpPlanRow,IfaceRow,CableRow,CableEnd,ConfigFile,VlanRow} from './data.ts';
@@ -113,5 +113,3 @@ export function designPack(b:Board,opts:ReportOpts={}):{name:string;data:string|
 export function serializeBoardForHumans(b:Board,space?:number):string{const j=JSON.parse(serializeBoard(b)) as {devices:Record<string,unknown>[]};
  j.devices=j.devices.map((dj,i)=>{const d=b.devices[i];const names:Record<string,string>={};for(const p of ports(d)){try{names[p]=portDisplayName(d,p,'cli');}catch{/* no name */}}return {...dj,portNames:names};});
  return JSON.stringify(j,null,space);}
-/** designPack bundled as one zip. */
-export const designPackZip=(b:Board,opts:ReportOpts={})=>zip(designPack(b,opts));

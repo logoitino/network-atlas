@@ -5,7 +5,7 @@
    - MikroTik CCR2004-16G-2S+ (RouterOS v7 CLI: hierarchical /ip, /interface, /routing ospf|bgp|isis, /export) */
 import {ports,type Board,type Device} from '../board.ts';
 import type {NetRuntime,LoadBalancer} from '../net/types.ts';
-import {cliName,cloneNet,extOf,hostLabel,isIp,isMask,linkUp,mask2len,netOf,parseCidr,patchDevice,resolveIf,serialOf,uptimeOf} from './common.ts';
+import {cliName,cloneNet,hostLabel,isIp,isMask,linkUp,mask2len,netOf,parseCidr,patchDevice,resolveIf,serialOf,uptimeOf} from './common.ts';
 import {fmtMac,macFor,portStat} from '../portTelemetry.ts';
 import {runningImage} from './firmware.ts';
 import {neighbors} from './show.ts';

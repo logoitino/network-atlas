@@ -1,13 +1,14 @@
 /* Helpers the scenario builders share: an empty draft, routed point-to-point links, NAT and static routes.
    (The tier planners keep their own copies private; these are the same ideas with scenario-friendly addressing.) */
 import type {CableType,Kind} from '../../board.ts';
+import {mk} from '../campus.ts';
 import type {NetConfig,Acl,IpsecTunnel} from '../../net/types.ts';
 import type {ApplianceModel,Reference} from '../../references.ts';
 import {Kit,subnet,type Subnet} from '../kit.ts';
 import type {Draft} from '../campus.ts';
 
 export type M={kind:Kind;modelKey?:ApplianceModel;reference?:Reference;label:string};
-export const mk=(m:M)=>m.reference?{reference:m.reference}:{modelKey:m.modelKey};
+export {mk};
 export const P2P='255.255.255.254';
 export const M30='255.255.255.252';
 export const M24='255.255.255.0';

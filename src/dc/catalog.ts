@@ -2,7 +2,6 @@
    Figures follow public datasheets / standards (EIA-310, OCP Open Rack V3, TIA-942, IEEE 802.3, ASHRAE TC9.9,
    ANSI/TIA-568). Entries marked `approx:true` are representative class values rounded from public material,
    not a vendor quotation. No prices anywhere. All values are teaching values. */
-import type {CableType} from '../board.ts';
 import {QSFP_OPTICS,type QsfpOptic} from '../optics.ts';
 import {CAT8_REACH_M} from '../linkRate.ts';
 
@@ -37,16 +36,6 @@ export const CABINETS:Record<string,CabinetModel>=Object.fromEntries([
 ].map(c=>[c.key,c]));
 export const CABINET_KEYS=Object.keys(CABINETS);
 export type RackAccessory={key:string;label:string;kind:'blanking'|'grommet'|'vcm'|'hcm'|'fibre-tray'|'rdhx'|'chimney'|'pdu-bracket';notes:string;approx?:boolean;coolingKW?:number};
-export const RACK_ACCESSORIES:RackAccessory[]=[
- {key:'blank-1u',label:'1U tool-less blanking panel (APC AR8136BLK)',kind:'blanking',notes:'Close every empty U so hot exhaust cannot recirculate to the inlet.'},
- {key:'brush-grommet',label:'Brush grommet (raised-floor cut-out seal)',kind:'grommet',notes:'Seals cable cut-outs: unsealed holes leak ~ 10–40 % of plenum air.'},
- {key:'vcm-6in',label:'Vertical cable manager 6 in / 150 mm',kind:'vcm',notes:'Between two-post racks / beside cabinets.'},
- {key:'hcm-1u',label:'Horizontal cable manager 1U/2U finger duct',kind:'hcm',notes:'Above and below each patch panel / switch.'},
- {key:'tor-fibre-tray',label:'Top-of-rack fibre tray / spill-over',kind:'fibre-tray',notes:'Transition from yellow raceway into the cabinet with bend-radius control.'},
- {key:'rdhx-passive',label:'Passive rear-door heat exchanger (e.g. Vertiv/USystems ColdLogik)',kind:'rdhx',coolingKW:20,approx:true,notes:'Chilled-water coil in the rear door, rack fans push air through it.'},
- {key:'rdhx-active',label:'Active rear-door heat exchanger (fan-assisted)',kind:'rdhx',coolingKW:50,approx:true,notes:'Fan-assisted coil for 30–75 kW racks.'},
- {key:'chimney',label:'Vertical exhaust duct (chimney)',kind:'chimney',notes:'Ducts hot exhaust to a ceiling plenum — rack-level hot-aisle containment.'},
-];
 
 // ───────────────────────────── power chain
 export type Topology='N'|'N+1'|'2N'|'2N+1';
@@ -57,17 +46,7 @@ export const TOPOLOGIES:Record<Topology,{label:string;uptimeTier:string;feeds:1|
  '2N+1':{label:'2N+1 — two systems, each with a spare',uptimeTier:'typical of Tier IV',feeds:2,spare:1,multiplier:2,notes:'2N with a spare module on each side; survives a failure during maintenance.'},
 };
 export type UtilityFeed={key:string;label:string;kV:number;mva:number;approx:true};
-export const UTILITY_FEEDS:UtilityFeed[]=[
- {key:'mv-13.8',label:'Medium-voltage utility 13.8 kV (US)',kV:13.8,mva:10,approx:true},
- {key:'mv-11',label:'Medium-voltage utility 11 kV (EU/UK)',kV:11,mva:10,approx:true},
- {key:'mv-34.5',label:'Medium-voltage utility 34.5 kV (campus)',kV:34.5,mva:40,approx:true},
-];
 export type Transformer={key:string;label:string;kva:number;primaryKV:number;secondaryV:number;approx:true};
-export const TRANSFORMERS:Transformer[]=[
- {key:'xfmr-2500',label:'Pad-mount transformer 2.5 MVA 13.8 kV → 480 V',kva:2500,primaryKV:13.8,secondaryV:480,approx:true},
- {key:'xfmr-3000',label:'Substation unit transformer 3 MVA 13.8 kV → 480 V',kva:3000,primaryKV:13.8,secondaryV:480,approx:true},
- {key:'xfmr-dry-300',label:'Dry-type PDU transformer 300 kVA 480 → 208/120 V',kva:300,primaryKV:.48,secondaryV:208,approx:true},
-];
 export type Switchgear={key:string;label:string;amps:number;volts:number;ats:boolean;approx:true};
 export const SWITCHGEAR:Switchgear[]=[
  {key:'swgr-4000',label:'LV switchgear 4000 A 480 V (main-tie-main)',amps:4000,volts:480,ats:false,approx:true},
@@ -148,13 +127,11 @@ export const CHILLERS:Chiller[]=[
  {key:'carrier-30xv-500',label:'Carrier AquaForce 30XV 500 t air-cooled screw',tons:500,kW:1758,kind:'air-cooled',cop:3.2,approx:true},
  {key:'york-yza-1000',label:'York YZ magnetic-bearing centrifugal 1000 t',tons:1000,kW:3517,kind:'water-cooled',cop:7,approx:true},
 ];
-export const COOLING_TOWERS=[{key:'bac-s3000e',label:'BAC Series 3000 cooling tower cell ~1,000 t',tons:1000,approx:true as const},{key:'evapco-at',label:'Evapco AT induced-draft cell ~750 t',tons:750,approx:true as const}];
 export const ECONOMISERS=[{key:'none',label:'None (mechanical cooling all year)',freeHoursPct:0},{key:'waterside',label:'Water-side economiser (plate HX)',freeHoursPct:45},{key:'airside',label:'Direct air-side economiser',freeHoursPct:70},{key:'indirect-evap',label:'Indirect evaporative (KyotoCooling / Munters)',freeHoursPct:80}] as const;
 export type EconomiserKind=typeof ECONOMISERS[number]['key'];
 /** ASHRAE TC9.9 (2021) thermal envelopes: recommended 18–27 °C for all classes; allowable varies. */
 export const ASHRAE={recommended:{minC:18,maxC:27,dewMinC:-9,dewMaxC:15,rhMaxPct:70},
  classes:{A1:{minC:15,maxC:32},A2:{minC:10,maxC:35},A3:{minC:5,maxC:40},A4:{minC:5,maxC:45},H1:{minC:15,maxC:25}}} as const;
-export const PERF_TILES=[{key:'tile-25',label:'Perforated tile 25 % open',openPct:25,kWPerTile:3},{key:'tile-56',label:'Grate tile 56 % open',openPct:56,kWPerTile:7},{key:'tile-dir',label:'Directional damper grate 68 %',openPct:68,kWPerTile:9}] as const;
 /** Typical airflow need for IT equipment at ΔT ≈ 11–14 K (CFM per kW). */
 export const CFM_PER_KW:[number,number]=[125,160];
 export const TILE_MM=600;
@@ -240,12 +217,6 @@ export const CASSETTES:Cassette[]=(['OS2','OM4'] as FibreType[]).flatMap(f=>[
  {key:`mpo12-pass-${f.toLowerCase()}`,label:`MPO-12 pass-through adapter panel (${f}, parallel optics)`,rear:'MPO-12' as Connector,front:'MPO-12' as Connector,ports:6,fibre:f,lossDb:0},
 ]);
 export type FibreEnclosure={key:string;label:string;u:1|2|4;cassetteSlots:number;maxLcPorts:number;notes:string};
-export const FIBRE_ENCLOSURES:FibreEnclosure[]=[
- {key:'enc-1u',label:'1U sliding fibre enclosure (4 cassettes)',u:1,cassetteSlots:4,maxLcPorts:48,notes:'e.g. Corning EDGE / CommScope FACT 1U; 96 fibres.'},
- {key:'enc-1u-hd',label:'1U ultra-high-density VSFF (SN) enclosure',u:1,cassetteSlots:4,maxLcPorts:72,notes:'SN/MDC front: 144 fibres in 1U.'},
- {key:'enc-2u',label:'2U fibre enclosure (8 cassettes)',u:2,cassetteSlots:8,maxLcPorts:96,notes:'192 fibres.'},
- {key:'enc-4u',label:'4U fibre enclosure (12 cassettes) — MDA/MMR',u:4,cassetteSlots:12,maxLcPorts:144,notes:'288 fibres; main distribution / meet-me room.'},
-];
 export type TrayKind='ladder'|'fibre-raceway'|'basket'|'underfloor'|'busway';
 export const TRAYS:Record<TrayKind,{label:string;color:string;widthsMm:number[];depthMm:number;notes:string}>={
  ladder:{label:'Overhead ladder rack (copper / power whips)',color:'#7a8794',widthsMm:[300,450,600],depthMm:100,notes:'Steel ladder above cabinets; copper and trunk bundles.'},
@@ -377,8 +348,6 @@ export function connectorFitsOptic(o:OpticSpec,c:Connector):boolean{
  if(o.connector==='twinax')return false;if(o.connector===c)return true;
  return o.connector==='MPO-12'&&c==='MPO-8'||o.connector==='MPO-8'&&c==='MPO-12';
 }
-/** CableType in src/cabling.ts that carries a simulator optic, for cross-checks. */
-export const simCableFibre=(t:CableType):FibreType|undefined=>t==='os2-lc-lc'||t==='mpo12-os2'?'OS2':t==='om4-lc-lc'||t==='mpo12-om4'||t==='mpo12-om4-apc'?'OM4':undefined;
 /** Sanity bridge: every simulator QSFP optic has a catalogue entry. */
 export const SIM_OPTICS_COVERED=(Object.keys(QSFP_OPTICS) as QsfpOptic[]).every(k=>Boolean(opticForSim(k)));
 
@@ -398,7 +367,6 @@ export const CDUS:Record<string,Cdu>=Object.fromEntries(([
 /** Liquid loops: TCS = technology cooling system (CDU ↔ cold plates, treated PG25/water); FWS = facility water system (CDU ↔ chillers/dry coolers). ASHRAE W-classes give the facility supply limit. */
 export const LIQUID={tcsFluid:'PG25 (25 % propylene glycol)',tcsCp:3.9,tcsRho:1025,designDeltaT:10,tcsSupplyC:[25,45] as [number,number],fwsSupplyC:{W17:17,W27:27,W32:32,W40:40,W45:45},
  /** NVL72-class flow ≈ 1.2–1.5 L/min per kW at ΔT ≈ 10 K. */lpmPerKW:1.5,gpuThrottleC:85,coldPlateMaxReturnC:65} as const;
-export const LEAK_DETECTION=[{key:'rope',label:'Leak detection rope (e.g. RLE SeaHawk / TraceTek) under CDUs, manifolds and pipe runs'},{key:'spot',label:'Spot leak sensors in rack drip trays'},{key:'cdu',label:'CDU internal leak / pressure-drop sensing with auto isolation valves'}] as const;
 /** Air/liquid heat split by rack cooling type (fraction of heat to liquid). */
 export const LIQUID_FRACTION={air:0,rdhx:.9,dlc:.85,immersion:.97} as const;
 
@@ -417,7 +385,6 @@ export const TIERS:Record<Tier,{label:string;tia:string;power:Topology;generator
 export const FIRE_SYSTEMS={'pre-action':{label:'Double-interlock pre-action sprinkler',notes:'Pipes dry until detection + sprinkler head both trigger; NFPA 13 / NFPA 75.'},'wet':{label:'Wet-pipe sprinkler',notes:'Not recommended over IT: accidental discharge risk.'},'clean-agent-novec':{label:'Clean agent (FK-5-1-12 / Novec 1230)',notes:'Total flooding, NFPA 2001; room integrity test required; being phased down.'},'clean-agent-fm200':{label:'Clean agent HFC-227ea (FM-200)',notes:'NFPA 2001; HFC phase-down applies.'},'inert-ig541':{label:'Inert gas IG-541 (Inergen)',notes:'Lowers O₂ to ~12 %; needs pressure relief venting.'}} as const;
 export type FireSystem=keyof typeof FIRE_SYSTEMS;
 export const SEISMIC_ZONES=['0','1','2A','2B','3','4'] as const;
-export const GROUNDING={tmgb:'Telecommunications main grounding busbar (TMGB) at the building service entrance — ANSI/TIA-607-C',tgb:'Telecommunications grounding busbar (TGB, now SBB) per hall/room, bonded to the TMGB by the TBB (backbone, ≥ 6 AWG, sized by length)',rack:'Each rack bonded to a mesh-BN/MCBN or row ground bar with #6 AWG; paint-piercing hardware or bonding jumpers on rails'} as const;
 export const BMS_POINTS=['CRAH supply/return temp & valve %','CDU flow, ΔP, supply/return temp, leak','Chiller status, CHW supply/return','Generator run/fuel level','ATS position','UPS load/battery/alarms (Modbus/SNMP)','Floor PDU / RPP branch current (EPMS)','Busway tap-off kW','Rack PDU per-outlet kW (SNMP/Redfish)','VESDA alarm levels (Alert/Action/Fire1/Fire2)','Leak detection zones','Door / mantrap / cage access events'] as const;
 
 /** Device model keys that are rack-scale liquid-cooled AI systems (GB200/GB300 NVL72 trays, HGX liquid…): a rack holding one is

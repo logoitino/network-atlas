@@ -1,6 +1,6 @@
 /* Smart cable/port target suggestions and plain-English "where to use" guidance for every field instrument.
    Ranks faulted/down links first, then ISP/inter-site WAN links, then backbone uplinks, then access runs. Pure. */
-import type {Board,Cable} from '../board.ts';
+import type {Board} from '../board.ts';
 import {linkDetail} from '../hardware.ts';
 import {copperCategory} from '../linkRate.ts';
 import {fibreKindOf} from './instruments/index.ts';

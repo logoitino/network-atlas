@@ -4,6 +4,7 @@
    unsupported with the reason. Ports are named with portDisplayName(d,p,'cli'). Guides, advisor/coach, liveGuide and port-card
    actions call this instead of hard-coding vendor syntax. isCommandValidFor / checkLines replay lines on the vendor's own parser. */
 import {blank,ports,type Board,type Device} from '../board.ts';
+import {wildOf as wild} from '../shared/num.ts';
 import {flavorOf,resolveIf,orderedPorts} from './common.ts';
 import {portDisplayName} from '../portNames.ts';
 import {featureSupport,licenceOf} from '../specs/index.ts';
@@ -55,7 +56,7 @@ const dataPorts=(d:Device)=>orderedPorts(d).filter(p=>/^(Cu|Fo)\d+$/.test(p));
 const slot=(d:Device,p?:string)=>p?(ports(d).includes(p)?p:resolveIf(d,p)??p):undefined;
 const N=(d:Device,p?:string)=>{const s=slot(d,p);return s&&ports(d).includes(s)?portDisplayName(d,s,'cli'):String(p??'');};
 const len=(m:string)=>m.split('.').reduce((a,x)=>a+Number(x).toString(2).replace(/0/g,'').length,0);
-const wild=(m:string)=>m.split('.').map(x=>255-Number(x)).join('.');
+
 const netOf=(ip:string,m:string)=>ip.split('.').map((x,i)=>Number(x)&Number(m.split('.')[i])).join('.');
 const toMask=(l:number)=>[0,1,2,3].map(i=>Math.max(0,Math.min(8,l-8*i))).map(b=>256-2**(8-b)).map(x=>x===256?0:x).join('.');
 function pfx(p?:string,dflt='0.0.0.0/0'):{ip:string;mask:string;len:number}{const s=p??dflt;const [a,b]=s.includes('/')?s.split('/'):s.split(' ');const m=b&&b.includes('.')?b:toMask(Number(b??32));return {ip:a,mask:m,len:len(m)};}

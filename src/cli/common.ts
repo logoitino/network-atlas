@@ -1,6 +1,8 @@
 /* Shared helpers for the device CLIs and host shells: vendor flavour, interface naming/resolution,
    IPv4 math and NetConfig cloning. Nothing here mutates a Board. */
 import {at,carrier,ports,type Board,type Device} from '../board.ts';
+import {ip2n,n2ip} from '../shared/num.ts';
+import {h32chars as h32} from '../shared/text.ts';
 import {faceLabel,genericPortName,portDisplayName,registerCliNamer} from '../portNames.ts';
 import {realPortName as physicalPortName} from '../physicalPorts.ts';
 import {realPortName as cliPortAlias,deviceModelLabel} from '../references.ts';
@@ -166,8 +168,7 @@ export function resolveRange(d:Device,raw:string):{ports?:string[];bad?:string}{
 // ---------------------------------------------------------------- IPv4
 export const IPV4=/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 export const isIp=(s:string)=>IPV4.test(s);
-export const ip2n=(s:string)=>s.split('.').reduce((a,o)=>a*256+Number(o),0);
-export const n2ip=(n:number)=>[24,16,8,0].map(s=>Math.floor(n/2**s)%256).join('.');
+export {ip2n,n2ip};
 export const len2mask=(l:number)=>n2ip(l===0?0:(0xffffffff-(2**(32-l)-1)));
 export const mask2len=(m:string)=>{const n=ip2n(m);let l=0;for(let i=31;i>=0;i--){if(Math.floor(n/2**i)%2)l++;else break;}return l;};
 export const isMask=(m:string)=>isIp(m)&&len2mask(mask2len(m))===m;
@@ -258,7 +259,7 @@ const XLAT='dsfd;kfoA,.iyewrkldJKDHSUBsgvca69834ncxv9873254k;fg87';
 export function type7Encode(pw:string,seed?:number):string{let h=0;for(const ch of pw)h=(h*31+ch.charCodeAt(0))>>>0;const s0=seed??h%16;return String(s0).padStart(2,'0')+Array.from(pw).map((ch,i)=>((ch.charCodeAt(0)^XLAT.charCodeAt((s0+i)%53))&255).toString(16).toUpperCase().padStart(2,'0')).join('');}
 /** decode a type 7 string back to the password (undefined when malformed) */
 export function type7Decode(t:string):string|undefined{if(!/^\d{2}([0-9A-Fa-f]{2})*$/.test(t))return undefined;const s0=Number(t.slice(0,2));if(s0>15)return undefined;let out='';for(let i=2,k=0;i<t.length;i+=2,k++)out+=String.fromCharCode(parseInt(t.slice(i,i+2),16)^XLAT.charCodeAt((s0+k)%53));return out;}
-const h32=(x:string)=>{let h=2166136261;for(const ch of x){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0;}return h>>>0;};
+
 /** deterministic one-way "type 9" text for a secret (stands in for scrypt) */
 export const secret9=(pw:string)=>`$9$${h32(pw).toString(36)}$${h32(pw+'s').toString(36)}${h32('x'+pw).toString(36)}`;
 /** does a typed password match a stored secret? (plain text, or a type 5/8/9 hash entered as `secret 9 $9$…`) */

@@ -2,7 +2,7 @@
    buttons, modules, port groups, drives, BMC, ground lug, airflow labels) with what it is, why it exists and
    what its states mean — positioned on the same panelSpec(front/rear) drawings the 2D and 3D use. LED looks
    are computed from live board state. LED meanings follow each vendor's public hardware guides; simplified. */
-import {activityHz,disabledPort,ledFamily,linkColour,statusLedAt} from './ledBehavior.ts';
+import {activityHz,ledFamily,linkColour,statusLedAt} from './ledBehavior.ts';
 import type {Board,Device} from './board.ts';
 import {panelSpec,C9407R_SLOTS,BEACON_LEGENDS,type Extra,type Jack,type PanelSpec,modSig,modKey,MODULE_BAYS,bayCard,moduleOptions as cardOptions,type ModuleCard} from './panels.ts';
 import {deviceOnline,fanBays,psuBays,thermalShutdown,psuUnderpowered,psuCapacity,poweredDownModules} from './hardware.ts';

@@ -59,8 +59,6 @@ export function modulePose(stage:ModuleStage,o:{depthM?:number}={}):PartPose{
   case 'out':return {stage,out:D+.02,latch:{part:'ejector',deg:60,open:true},tip:'Card out: fit a blank cover to keep airflow and EMI sealing.',led:'off'};
  }
 }
-/** Blanking panel: snap in/out (no latch hardware beyond spring clips). */
-export const blankPose=(stage:'in'|'out'):PartPose=>({stage,out:stage==='in'?0:.02,latch:{part:'none',deg:0,open:stage==='out'},tip:stage==='in'?'Blank fitted: keeps front-to-back airflow from short-circuiting.':'Blank removed: fill the slot again before leaving the rack.'});
 
 export type SwapStep={stage:string;action:string;ms:number};
 export type SwapPlan={allowed:boolean;hotSwap:boolean;reason:string;steps:SwapStep[];warnings:string[]};
