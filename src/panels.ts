@@ -1199,6 +1199,15 @@ export const MODULE_CARDS:Record<string,ModuleCard>=Object.fromEntries([
  C('NIM-2T','2-port serial WAN (Smart Serial, sync/async)','nim',[{n:2,type:'serial',conn:'SmartSerial',name:(b,p)=>`Serial0/${b}/${p-1}`}]),
  C('NIM-4T','4-port serial WAN (Smart Serial, sync/async)','nim',[{n:4,type:'serial',conn:'SmartSerial',name:(b,p)=>`Serial0/${b}/${p-1}`}]),
  C('NIM-BLANK','NIM slot blank cover','blank',[]),
+ // Juniper EX4300 uplink module (EX4300 hardware documentation: the single front-panel slot of the 24/48-port models
+ // takes EX-UM-4X4SFP; the 8-port and QSFP variants fit only the -32F/-48MP, which are not in the app).
+ C('EX-UM-4X4SFP','4 × 1/10G SFP+','nm',[PG(4,'SFP+',(_,p)=>`xe-0/2/${p-1}`)]),
+ C('EX-UM-BLANK','Uplink slot blank cover','blank',[],{approx:true,note:'Cover PID is illustrative: every empty slot ships with a blank cover for EMI and airflow.'}),
+ // Juniper EX4400 extension modules (EX4400 hardware documentation: one slot on every model, hot-insertable/removable FRUs).
+ C('EX4400-EM-4S','4 × 1/10G SFP+','nm',[PG(4,'SFP+',(_,p)=>`xe-0/2/${p-1}`)]),
+ C('EX4400-EM-4Y','4 × 1/10/25G SFP28','nm',[PG(4,'SFP28',(_,p)=>`xe-0/2/${p-1}`)]),
+ C('EX4400-EM-1C','1 × 40/100G QSFP28','nm',[PG(1,'QSFP28',()=>`et-0/2/0`)]),
+ C('EX4400-EM-BLANK','Extension slot blank cover','blank',[],{approx:true,note:'Cover PID is illustrative: every empty slot ships with a blank cover for EMI and airflow.'}),
 ]);
 const BAYS=(spec:[string,number,ModuleBay['kind'],string,string[]][]):ModuleBay[]=>spec.map(([bay,num,kind,def,options])=>({bay,num,kind,def,options}));
 const C9400_LC=['C9400-LC-48U','C9400-LC-48P','C9400-LC-48H','C9400-LC-48UX','C9400-LC-48HX','C9400-LC-48T','C9400-LC-48S','C9400-LC-24S','C9400-LC-24XS','C9400-LC-48XS','C9400-LC-BLANK'],C9400_SUP=['C9400-SUP-1','C9400-SUP-1XL','C9400-SUP-1XL-Y','C9400X-SUP-2','C9400-SUP-BLANK'];
@@ -1207,6 +1216,8 @@ export const MODULE_BAYS:Record<string,ModuleBay[]>={
  'c9300-48p':BAYS([['NM',1,'nm','C9300-NM-8X',['C9300-NM-8X','C9300-NM-4G','C9300-NM-4M','C9300-NM-2Q','C9300-NM-2Y','C9300-NM-BLANK']]]),
  'c9300x-48hx':BAYS([['NM',1,'nm','C9300X-NM-8Y',['C9300X-NM-8Y','C9300X-NM-2C','C9300X-NM-4C','C9300X-NM-8M','C9300-NM-BLANK']]]),
  'c9200-48p':BAYS([['NM',1,'nm','C9200-NM-4X',['C9200-NM-4X','C9200-NM-4G','C9200-NM-BLANK']]]),
+ 'ex4300-48p':BAYS([['PIC2',2,'nm','EX-UM-4X4SFP',['EX-UM-4X4SFP','EX-UM-BLANK']]]),
+ 'ex4400-48p':BAYS([['EM',2,'nm','EX4400-EM-4Y',['EX4400-EM-4Y','EX4400-EM-4S','EX4400-EM-1C','EX4400-EM-BLANK']]]),
  'c9407r':BAYS([['LC1',1,'lc','C9400-LC-48U',C9400_LC],['LC2',2,'lc','C9400-LC-48U',C9400_LC],['SUP3',3,'sup','C9400-SUP-1',C9400_SUP],['SUP4',4,'sup','C9400-SUP-BLANK',C9400_SUP],['LC5',5,'lc','C9400-LC-24XS',C9400_LC],['LC6',6,'lc','C9400-LC-48T',C9400_LC],['LC7',7,'lc','C9400-LC-BLANK',C9400_LC]]),
  'nexus-9508':BAYS([['LC1',1,'lc','N9K-X9736C-FX',N9K_LC],['LC2',2,'lc','N9K-X9736C-FX',N9K_LC],['LC3',3,'lc','N9K-X97160YC-EX',N9K_LC],['LC4',4,'lc','N9K-X9736C-FX',N9K_LC],['LC5',5,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC6',6,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC7',7,'lc','N9K-C9508-LC-BLANK',N9K_LC],['LC8',8,'lc','N9K-C9508-LC-BLANK',N9K_LC],['SUP27',27,'sup','N9K-SUP-B+',N9K_SUP],['SUP28',28,'sup','N9K-SUP-BLANK',N9K_SUP]]),
  'c8300-2n2s-4t2x':BAYS([['NIM1',1,'nim','NIM-BLANK',['NIM-BLANK','NIM-2T','NIM-4T']],['NIM2',2,'nim','NIM-BLANK',['NIM-BLANK','NIM-2T','NIM-4T']]]),
@@ -1299,11 +1310,12 @@ function r4Spec(d?:D):PanelSpec{
 }
 /** Fixed switches with one network-module bay: swap the NM's jacks in place (front ports keep their names). */
 function nmSwap(d:D,base:PanelSpec,match:RegExp,r:{x:number;y:number;w:number;h:number}):PanelSpec{
- const bay=MODULE_BAYS[modKey(d)][0],card=bayCard(d,'NM')!;
+ const bay=MODULE_BAYS[modKey(d)][0],card=bayCard(d,bay.bay)!;
  const named=assignSlots(base.jacks,d.kind),kept=named.filter(j=>!match.test(j.label));
  const fr=kept.filter(j=>j.slot?.startsWith('Cu')).length;
  const nm=cardJacks(card,bay,{x:r.x-30,y:r.y,w:r.w+30,h:r.h},(conn,i)=>conn==='RJ45'?`Cu${fr+i}`:`Fo${i}`).map(j=>({...j,x:j.x,y:j.y}));
- return {...base,model:base.model.replace(/C9[23]00X?-NM-\w+/,card.pid),jacks:[...kept,...nm],note:`${base.note??''} Network module: ${card.pid} (${card.label}).`.trim()};
+ const modRe=/C9[23]00X?-NM-\w+|EX-UM-\w+|EX4400-EM-\w+/;
+ return {...base,model:modRe.test(base.model)?base.model.replace(modRe,card.pid):`${base.model} · ${card.pid}`,jacks:[...kept,...nm],note:`${base.note??''} Network module: ${card.pid} (${card.label}).`.trim()};
 }
 /** Catalyst 8300-2N2S-4T2X with NIM serial cards: Smart Serial ports drawn inside their NIM bay, slot ids Se1… in bay
     order (NIM1 ports first), CLI names Serial0/<bay>/<port>. */
@@ -1329,6 +1341,8 @@ function modularSpec(d:D):PanelSpec|undefined{
  if(mk==='c8300-2n2s-4t2x'&&modSig(d))return c8300Nims(d);
  if((mk==='c9300-48p'||mk==='c9300x-48hx'||mk==='c9200-48p')&&modSig(d)){const {modelKey:_,...rest}=d as D&HwMods;void _;delete (rest as HwMods).hw;const base=mk==='c9300-48p'?baseSpec({...rest,modelKey:undefined} as D):mk==='c9200-48p'?newSpec2(mk)!:newSpec(mk)!;
   return nmSwap(d,base,mk==='c9300-48p'?/^Te1\/1\//:mk==='c9200-48p'?/^TenGigabitEthernet1\/1\//:/^TwentyFiveGigE1\/1\//,mk==='c9200-48p'?{x:118,y:-13,w:26,h:27}:{x:116,y:-13,w:46,h:27});}
+ if((mk==='ex4300-48p'||mk==='ex4400-48p')&&modSig(d)){const {modelKey:_,...rest}=d as D&HwMods;void _;delete (rest as HwMods).hw;const base=mk==='ex4300-48p'?baseSpec({...rest,modelKey:'ex4300-48p'} as D):newSpec2(mk)!;
+  return nmSwap(d,base,/^xe-0\/2\//,{x:118,y:-13,w:26,h:27});}
  return undefined;
 }
 

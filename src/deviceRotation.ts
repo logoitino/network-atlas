@@ -34,7 +34,7 @@ export const DEVICE_GROUPS:readonly DeviceGroup[]=[
 ];
 
 export const MODULE_SLOTS:readonly ModuleSlot[]=[
- {kind:'modules',id:'modules-campus-edge',title:'Uplink, extension and WAN interface modules for campus switches and edge routers',devices:[],speedsG:[],hosts:['c9300-48p','c9300x-48hx','c9200-48p','ex4300-48p','ex4400-48p','c8300-2n2s-4t2x','srx1500']},
+ {kind:'modules',id:'modules-campus-edge',title:'Uplink, extension and WAN interface modules for campus switches and edge routers',devices:['ex-um-4x4sfp','ex-um-blank','ex4400-em-4s','ex4400-em-4y','ex4400-em-1c','ex4400-em-blank'],speedsG:[],hosts:['c9300-48p','c9300x-48hx','c9200-48p','ex4300-48p','ex4400-48p','c8300-2n2s-4t2x','srx1500']},
  {kind:'modules',id:'modules-chassis',title:'Supervisors, line cards and fabric modules for modular chassis',devices:[],speedsG:[],hosts:['c9407r','nexus-9508','cisco-8808','arista-7804r4','arista-7808r3','arista-7304x3','arista-7368x4','arista-7388x5','ptx10008','mx304','minipack','minipack2','backpack','ciena-rls','ciena-waveserver-5']},
  {kind:'modules',id:'modules-optics-to-100g',title:'Pluggable optics and cables, 1G to 100G, and PON',devices:[],speedsG:[1,2.5,10,25,40,100],hosts:[]},
  {kind:'modules',id:'modules-optics-200g-up',title:'Pluggable optics and cables, 200G to 1.6T, breakouts and coherent',devices:[],speedsG:[200,400,800,1600],hosts:[]},

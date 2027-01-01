@@ -14,17 +14,17 @@ import type {Device} from '../src/board.ts';
 
 const rt=createNetRuntime();
 
-test('v70: all 132 standalone models (129 applianceModels + 3 references) & 179 SPECS execute their full CLI suite, quickCommands, Explain & Tab completion with 0 gaps',()=>{
+test('v70: all 132 standalone models (129 applianceModels + 3 references) & 185 SPECS execute their full CLI suite, quickCommands, Explain & Tab completion with 0 gaps',()=>{
  const res=auditAllBrandsAndModels();
  assert.equal(res.checked,132);
- assert.equal(res.specsChecked,179);
+ assert.equal(res.specsChecked,185);
  assert.ok(res.commandsExecuted>=3400,`expected >=3400 brand/model CLI commands executed, got ${res.commandsExecuted}`);
  assert.deepEqual(res.gaps,[],`Unexpected CLI fulfillment gaps:\n${res.gaps.map(g=>`${g.modelKey} (${g.flavor}) [${g.stage}]: ${g.detail}`).join('\n')}`);
 });
 
-test('v70: all 179 datasheet SPECS resolve to their vendor CLI flavor and execute their status & quickCommands cleanly',()=>{
+test('v70: all 185 datasheet SPECS resolve to their vendor CLI flavor and execute their status & quickCommands cleanly',()=>{
  const specEntries=Object.entries(SPECS);
- assert.equal(specEntries.length,179);
+ assert.equal(specEntries.length,185);
  const kindByKey=new Map<string,Device['kind']>();
  for(const [k,list] of Object.entries(applianceModels))for(const m of list)kindByKey.set(m.key,k as Device['kind']);
  const failures:string[]=[];
