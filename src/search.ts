@@ -236,6 +236,7 @@ export type GlobalPaletteHandlers={
  goWorkspace:(page:'career'|'exercises'|'guided'|'world'|'plans'|'network'|'datacenter'|'studio'|'exams'|'arcade'|'optics'|'visuals')=>void;
  openProjects:()=>void;
  openStart:()=>void;
+ openLiveOps?:(tab?:'cli'|'json'|'collector')=>void;
 };
 
 /** Complete learning, lab & workspace items shared by CommandPalette on EVERY screen (both inside Builder and on shell pages). */
@@ -252,6 +253,12 @@ export function globalLearningPaletteItems(H:GlobalPaletteHandlers){
   {id:'ws-exams',group:'Go to',label:'Certification Exam Center (CCNA, CCNP & Arista)',hint:`${ALL_EXAM_ITEMS.length} questions`,run:()=>H.openExams()},
   {id:'ws-projects',group:'Go to',label:'Projects — save, open .atlas.json & recent projects',hint:isMac?'⌘S':'Ctrl S',run:()=>H.openProjects()},
   {id:'ws-start',group:'Go to',label:'Start screen — choose experience level',hint:'Home',run:()=>H.openStart()},
+
+  // Live Ops (Operations side — strictly separated from Learn!)
+  ...(H.openLiveOps?[
+   {id:'lo-discover',group:'Live Ops',label:'Live Ops: Discover & Map Real Network (CLI / Collector JSON)',hint:'Auvik-style auto-map',run:()=>H.openLiveOps!('cli')},
+   {id:'lo-collector',group:'Live Ops',label:'Live Ops: Download Read-Only Atlas Collector (SNMP / SSH)',hint:'atlas-collector.py',run:()=>H.openLiveOps!('collector')},
+  ]:[]),
 
   // Learning hubs
   {id:'ws-visuals',group:'Learn',label:'Visual Lab — Access/Trunk/Native VLAN, NAT, STP, HSRP, ACL',hint:'6 interactive frame & config animations',run:()=>H.goWorkspace('visuals')},

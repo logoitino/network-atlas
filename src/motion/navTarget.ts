@@ -16,7 +16,8 @@ export type LearnScreenTarget=
  |{kind:'coach';tab?:'ask'|'ccna';query?:string}
  |{kind:'procedures';procId?:string}
  |{kind:'builds'}
- |{kind:'bootcamp';trackId?:'cisco-ccna'|'arista-ace-a'|'juniper-jncia'|'aruba-acsa';moduleIdx?:number};
+ |{kind:'bootcamp';trackId?:'cisco-ccna'|'arista-ace-a'|'juniper-jncia'|'aruba-acsa';moduleIdx?:number}
+ |{kind:'liveops';tab?:'cli'|'json'|'collector'};
 
 let pending:LearnScreenTarget|null=null;
 const listeners=new Set<(t:LearnScreenTarget)=>void>();
