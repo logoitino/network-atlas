@@ -112,7 +112,7 @@ import {AskCoach} from './ui/AskCoach';
 import {BootcampLobby} from './ui/BootcampLobby.tsx';
 import {BootcampPanel} from './ui/BootcampPanel.tsx';
 import {LiveImportDialog} from './ui/LiveImportDialog.tsx';
-import {portWords} from './import/scanFacts.ts';
+import {STAND_IN,portWords} from './import/scanFacts.ts';
 import {bootcampJumpTo} from './bootcamp/engine.ts';
 import {bootcampTrack} from './bootcamp/tracks.ts';
 import type {BootcampTrackId} from './bootcamp/types.ts';
@@ -3473,7 +3473,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
       <option value="">— Not in a site —</option>{board.sites!.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
      {st&&zones.length>0&&<label><span>Room</span><select aria-label="Room" value={focusDevice.zone??''} onChange={e=>update(assignToSite(board,[focusDevice.id],st.id,e.target.value||undefined),`${focusDevice.name} → ${st.name}${e.target.value?` · ${zones.find(z=>z.id===e.target.value)?.name??''}`:''}.`)}><option value="">Any room</option>{zones.map(z=><option key={z.id} value={z.id}>{z.name}</option>)}</select></label>}
      {st&&<button type="button" className="ghost" title="Show this site in the 3D city" onClick={()=>onNavigate?.('world')}>Show in World</button>}</div>;})():null}
-   {(()=>{const e=board.liveOps?.scan?.devices.find(x=>x.name===focusDevice.name);return e?<div className="lo-fact" role="note" aria-label="From the scan"><b>From the scan: {e.what}</b>{e.maker?` · ${e.maker}`:''} · {e.ip}<br/>{e.read?'It allowed SNMP, so its settings were read.':`${e.why?`Why: ${e.why}. `:''}${e.ports.length?`Open ports: ${portWords(e.ports)}. `:''}It was only seen, not logged in to, so the hardware and settings below are a stand-in.`}</div>:board.liveOps?.scan&&/^LAN-wiring-not-seen/.test(focusDevice.name)?<div className="lo-fact" role="note" aria-label="From the scan"><b>Not a real device.</b> A scan cannot see cables or Wi-Fi, so this stands in for them.</div>:null;})()}
+   {(()=>{const e=board.liveOps?.scan?.devices.find(x=>x.name===focusDevice.name);return e?<div className="lo-fact" role="note" aria-label="From the scan"><b>From the scan: {e.what}</b>{e.maker?` · ${e.maker}`:''} · {e.ip}<br/>{e.read?'It allowed SNMP: its model, addresses and neighbors were read. The rest of its settings were not.':`${e.why?`Why: ${e.why}. `:''}${e.ports.length?`Open ports: ${portWords(e.ports)}. `:''}It was only seen, not logged in to, so the hardware and settings below are a stand-in.`}</div>:board.liveOps?.scan&&focusDevice.name.startsWith(STAND_IN)?<div className="lo-fact" role="note" aria-label="From the scan"><b>Not a real device.</b> A scan cannot see cables or Wi-Fi, so this stands in for them.</div>:null;})()}
    {!board.liveOps&&<div className="insp-protip"><ProTip compact ctx={{where:'inspector',kind:focusDevice.kind,model:focusDevice.modelKey??'',topic:`${focusDevice.kind} ${focusDevice.name}`}}/></div>}
    {!cli&&!board.liveOps&&<ExamQuickCard board={board} device={focusDevice} onOpenExamCenter={()=>{onNavigate?onNavigate('exams'):(location.hash='exams');}}/>}
    {!board.liveOps&&<div className={`insp-why${whyAll?' all':''}`}><WhyChips level={level} items={focus?.kind==='port'?whyForPort(board,focusDevice.id,focus.port,level):whyForDevice(board,focusDevice,level)}/><button type="button" className="why-more" onClick={()=>setWhyAll(v=>!v)} aria-expanded={whyAll}>{whyAll?'Fewer':'More whys'}</button></div>}

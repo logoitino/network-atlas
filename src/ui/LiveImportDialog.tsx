@@ -13,7 +13,7 @@ import {copyText} from './clipboard.ts';
 import './live-import.css';
 
 type Tab='cli'|'json'|'collector';
-const MAC=['Mac or Linux',`python3 ~/Downloads/${COLLECTOR_FILENAME}`],WIN=['Windows',`py "$HOME\\Downloads\\${COLLECTOR_FILENAME}"`];
+const MAC=['Mac or Linux',`python3 ~/Downloads/${COLLECTOR_FILENAME}`],WIN=['Windows PowerShell',`py "$HOME\\Downloads\\${COLLECTOR_FILENAME}"`];
 const whenText=(iso:string)=>{const d=new Date(iso);return Number.isNaN(d.getTime())?'the last scan':d.toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});};
 
 type Props={
@@ -162,7 +162,8 @@ export function LiveImportDialog({initialTab='cli',initialSiteName,previous,onAp
            {changes.missing.slice(0,12).map(d=><li key={'m'+d.name+d.ip}><span className="lo-badge gone">missing</span> {d.name} <small>{d.what} · was {d.ip}</small></li>)}
            {changes.moved.slice(0,12).map(d=><li key={'v'+d.now.name}><span className="lo-badge">moved</span> {d.now.name} <small>{d.was} → {d.now.ip}</small></li>)}
            {changes.opened.slice(0,12).map(d=><li key={'o'+d.now.name}><span className="lo-badge">now offers</span> {d.now.name} <small>{portWords(d.ports)}</small></li>)}
-          </ul></>:<span>No earlier scan to compare with.</span>}
+          </ul>
+          {changes.partly&&<small>The two scans cover different ranges, so only addresses in both are compared.</small>}{changes.otherComputer&&<small>The earlier scan ran on another computer, so devices are matched by name and address.</small>}</>:<span>No earlier scan to compare with.</span>}
          <input ref={earlierRef} type="file" accept=".json" hidden onChange={e=>{void loadEarlier(e.target.files?.[0]);e.target.value='';}}/>
          <button type="button" className="lo-btn" onClick={()=>earlierRef.current?.click()}>Compare with an earlier scan file…</button>
          {earlierErr&&<span className="lo-err" role="alert">{earlierErr}</span>}
@@ -176,7 +177,7 @@ export function LiveImportDialog({initialTab='cli',initialSiteName,previous,onAp
             const hw=matchHardwareModel(d);
             return <tr key={d.name}>
              <td><strong>{d.name}</strong>{d.inferred&&<> <span className="lo-badge inferred" title="Discovered from neighbor CDP/LLDP table">neighbor</span></>}</td>
-             {d.what?<><td>{d.what}<small className="lo-why">{[d.maker,d.model].filter(Boolean).join(' · ')||d.why}</small></td><td>{d.seen?portWords(d.seen.ports)||'—':'—'}</td></>:<><td>{hw.label}</td><td><span className="lo-badge">{d.role}</span>{d.seen?' read in full':''}</td></>}
+             {d.what?<><td>{d.what}<small className="lo-why">{[d.maker,d.model].filter(Boolean).join(' · ')||d.why}</small></td><td>{d.seen?portWords(d.seen.ports)||'—':'—'}</td></>:<><td>{hw.label}</td><td><span className="lo-badge">{d.role}</span>{d.seen?' read over SNMP':''}</td></>}
              <td>{d.mgmtIp??'—'}</td>
             </tr>;
            })}
@@ -201,9 +202,9 @@ export function LiveImportDialog({initialTab='cli',initialSiteName,previous,onAp
        <div className="lo-drop-acts"><button type="button" className="lo-btn" onClick={()=>fileInputRef2.current?.click()}>Open the scan file…</button></div>
        <input ref={fileInputRef2} type="file" accept=".json" hidden onChange={e=>{void loadFiles(e.target.files);e.target.value='';}}/></li>
      </ol>
-     <details className="lo-more"><summary>What is in the file, and reading switches in full</summary>
-      <p>The file holds each device’s address, the name it announces, what it offers and who made it. Full hardware addresses, serial numbers and passwords are left out. Add <code>--no-names</code> to leave names out too.</p>
-      <p>Switches and routers that allow read-only SNMP can be read in full, with their real links: set <code>ATLAS_SNMP_COMMUNITY</code> and add <code>--community-env ATLAS_SNMP_COMMUNITY</code>. The script’s first lines show every option.</p>
+     <details className="lo-more"><summary>What is in the file, and reading switches</summary>
+      <p>The file holds each device’s address, the name it announces, what it offers and who made it. Full hardware addresses and passwords are left out, and so is anything in a name that looks like a hardware address or is marked as a serial number. Add <code>--no-names</code> to leave names out too.</p>
+      <p>Switches and routers that allow read-only SNMP can tell their model, addresses and real links: set <code>ATLAS_SNMP_COMMUNITY</code> and add <code>--community-env ATLAS_SNMP_COMMUNITY</code>. The script’s first lines show every option.</p>
      </details>
      <details className="lo-more"><summary>Read the script</summary>
      <pre className="lo-code-pre">{ATLAS_COLLECTOR_SCRIPT}</pre></details>

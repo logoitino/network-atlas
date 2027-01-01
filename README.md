@@ -11,8 +11,8 @@ Ian: "Is there a way we can add a scanner to map out the network?" and "Yes buil
 - **What it refuses:** public addresses, more than 1,024 addresses, a network the computer is not on, running over a VPN, and running with nobody to ask.
 - **The map:** each device with what it probably is and why ("Printer: it offers printing"). A scan sees who is there, not the cables or the Wi-Fi, so the devices hang off a stand-in that says so, and the links are not counted as seen.
 - **Scan again** to see what is new, missing, at a new address, or offering something new. The live page cannot keep your work between visits, so an earlier scan file can be opened to compare with.
-- **Switches and routers that allow read-only SNMP** are read in full, and their neighbors are followed inside the range only. The community no longer shows in the list of running programs.
-- **Private by design:** full hardware addresses, serial numbers and passwords never reach the file. `--no-names` leaves device names out too.
+- **Switches and routers that allow read-only SNMP** tell their model, addresses and neighbors, and the neighbors are followed inside the range only. The community no longer shows in the list of running programs.
+- **Private by design:** full hardware addresses and passwords never reach the file, and anything in a name that looks like a hardware address or is marked as a serial number is taken out. `--no-names` leaves device names out too.
 - **Code:** `src/import/collectorScript.ts` (the script), `scanFacts.ts` (what a device is, comparing scans), `ouiData.ts` (makers, from the IEEE list). Tests: `tests/network-scan.test.ts`, `tests/network-scan.py`.
 
 ## v85 — One home for everything

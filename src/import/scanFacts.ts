@@ -1,14 +1,18 @@
 /** v86: what a range scan saw, in words a person uses. The scanner (collectorScript.ts) only reports facts: open ports, announced
  *  services, the maker's half of the hardware address. This file works out what each device probably is, says why, and compares
  *  two scans. A guess is called a guess; a device that gave nothing away stays "Unknown device". */
-import type {Device,Kind} from '../board.ts';
+import type {Board,Device,Kind} from '../board.ts';
 import {makerOf} from './ouiData.ts';
 
 /** the facts about one address, as the scanner wrote them (parseSeen keeps only these) */
 export type Seen={how:string[];ports:number[];services:string[];id?:string;oui?:string;privateAddress?:boolean;self?:boolean;gateway?:boolean;says?:Record<string,string>;upnp?:{name?:string;maker?:string;model?:string;type?:string}};
 /** what Atlas keeps with the board, so the next scan can be compared */
 export type ScanEntry={id?:string;name:string;ip:string;what:string;ports:number[];maker?:string;why?:string;read?:boolean};
-export type ScanMemory={range:string;devices:ScanEntry[]};
+export type ScanMemory={range:string;/** which computer ran it: the codes of another one do not match */by?:string;devices:ScanEntry[]};
+/** the name of what stands in for the wiring a scan cannot see */
+export const STAND_IN='LAN-wiring-not-seen';
+/** devices on the board that a scan only saw, and the stand-in: their hardware and cables are not known */
+export function seenOnly(b:Board):Set<string>{const s=b.liveOps?.scan;if(!s)return new Set();const n=new Set(s.devices.filter(d=>!d.read).map(d=>d.name));return new Set(b.devices.filter(d=>n.has(d.name)||d.name.startsWith(STAND_IN)).map(d=>d.id));}
 export type Draw={kind:Kind;modelKey?:Device['modelKey'];label:string};
 export type Identity={what:string;maker?:string;model?:string;why:string;draw:Draw};
 
@@ -42,14 +46,15 @@ export function identify(name:string,s:Seen):Identity{
  if(s.gateway||/InternetGatewayDevice/i.test(s.upnp?.type??''))return is('Router',s.gateway?'this network’s way out':'it says it is an internet gateway',s.gateway?ROUTER:AP);
  if(s.self)return is('This computer','the computer the scan ran on',LAPTOP);
  if(/\bAppleTV|Apple TV\b/i.test(text))return is('TV or streaming box','it says it is an Apple TV',TOWER);
+ if(NAS_MAKERS.has(maker??'')||/DiskStation|RackStation|\bQNAP\b/i.test(text))return is('Network storage',`${maker??'its maker'} makes storage`,TOWER);
+ if(/MacBook|iMac|\bMac(?:mini|Pro|Studio)?\d/i.test(text)||svc('_companion-link')&&has(445,548,22))return is('Mac','it says it is one',LAPTOP);
  if(/AudioAccessory|HomePod/i.test(text)||svc('_sonos')||has(1400)||/Sonos|Bose/.test(maker??'')||svc('_googlecast')&&/\b(mini|home|audio|speaker|hub)\b/i.test(model??''))return is('Smart speaker',svc('_googlecast','_airplay','_sonos')?'it offers to play music':'it answers like a speaker',TOWER);
  if((svc('_ipp','_ipps','_printer','_pdl-datastream')||has(515,631)||/^(Brother|Canon|Epson)$/.test(maker??''))&&!has(548)&&!svc('_companion-link'))return is('Printer','it offers printing',TOWER);
  if(svc('_googlecast','_androidtvremote2','_amzn-wplay')||has(8008,8009)||/Roku|Vizio|Hisense|TCL|Chromecast|Fire ?TV|\bTV\b/i.test(text))return is('TV or streaming box','it offers to show video',TOWER);
  if(has(554)||svc('_rtsp','_axis-video')||CAM_MAKERS.has(maker??''))return is('Camera',has(554)?'it offers camera video':`${maker??'its maker'} makes cameras`,CAMERA);
- if(NAS_MAKERS.has(maker??''))return is('Network storage',`${maker} makes storage`,TOWER);
  if(has(8123)||svc('_home-assistant'))return is('Home Assistant','it runs Home Assistant',TOWER);
  if(has(62078)||/iPhone|iPad/i.test(text))return is('iPhone or iPad',has(62078)?'it answers like one':'its name says so',LAPTOP);
- if(/MacBook|iMac|\bMac(?:mini|Pro|Studio)?\d/i.test(text)||svc('_companion-link')&&has(445,548,22))return is('Mac','it says it is one',LAPTOP);
+ if(svc('_airplay')&&maker&&maker!=='Apple')return /Samsung|LG|Sony|Hisense|TCL|Vizio|Roku/i.test(maker)?is('TV or streaming box',`it offers AirPlay, and ${maker} makes TVs`,TOWER):is('TV or speaker','it offers AirPlay',TOWER);
  if(has(3389,5357))return is('Windows computer','it answers like Windows',TOWER);
  if(svc('_hue','_hap','_matter')||HOME_MAKERS.has(maker??''))return is('Smart home device',svc('_hue','_hap','_matter')?'it offers home control':`${maker} parts are common in smart home devices`,TOWER);
  if(maker==='Nintendo')return is('Game console','its maker',TOWER);
@@ -65,16 +70,19 @@ export function identify(name:string,s:Seen):Identity{
 /** a name that fits on the map: "Ian's iPhone" → "Ians-iPhone". An address stays an address */
 export const mapName=(raw:string)=>/^\d{1,3}(\.\d{1,3}){3}$/.test(raw.trim())?raw.trim():raw.normalize('NFKD').replace(/['’"]/g,'').replace(/[^A-Za-z0-9_-]+/g,'-').replace(/-+/g,'-').replace(/^-|-$/g,'').slice(0,30);
 
-export type ScanChanges={added:ScanEntry[];missing:ScanEntry[];moved:{now:ScanEntry;was:string}[];opened:{now:ScanEntry;ports:number[]}[];same:number};
+/** is this address inside "192.168.1.0/24"? An unreadable range holds everything */
+function inRange(ip:string,range:string):boolean{const m=/^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/.exec(range),n=(s:string)=>s.split('.').reduce((a,o)=>a*256+Number(o),0);if(!m)return true;const size=2**(32-Number(m[5]));return Math.floor(n(ip)/size)===Math.floor(n(range.split('/')[0])/size);}
+export type ScanChanges={added:ScanEntry[];missing:ScanEntry[];moved:{now:ScanEntry;was:string}[];opened:{now:ScanEntry;ports:number[]}[];same:number;/** the two scans cover different ranges: only addresses in both count */partly:boolean;/** run from two computers: matched by address and name */otherComputer:boolean};
 /** What changed between two scans of one network. A device is the same one when its code matches; without a code, when name and address do. */
 export function compareScans(prev:ScanMemory,next:ScanMemory):ScanChanges{
- const left=[...prev.devices],out:ScanChanges={added:[],missing:[],moved:[],opened:[],same:0};
+ const otherComputer=Boolean(prev.by&&next.by&&prev.by!==next.by),bare=(l:ScanEntry[])=>otherComputer?l.map(({id:_,...e})=>e as ScanEntry):l;
+ const left=bare(prev.devices),out:ScanChanges={added:[],missing:[],moved:[],opened:[],same:0,partly:prev.range!==next.range,otherComputer};
  const take=(f:(p:ScanEntry)=>boolean)=>{const i=left.findIndex(f);return i<0?undefined:left.splice(i,1)[0];};
- const pairs=next.devices.map(n=>({n,p:n.id?take(p=>p.id===n.id):undefined}));
+ const pairs=bare(next.devices).map(n=>({n,p:n.id?take(p=>p.id===n.id):undefined}));
  for(const x of pairs)x.p??=take(p=>(!p.id||!x.n.id)&&p.ip===x.n.ip&&p.name===x.n.name)??take(p=>(!p.id||!x.n.id)&&p.ip===x.n.ip);
- for(const {n,p} of pairs){if(!p){out.added.push(n);continue;}
+ for(const {n,p} of pairs){if(!p){if(inRange(n.ip,prev.range))out.added.push(n);continue;}
   const opened=n.ports.filter(k=>!p.ports.includes(k));if(p.ip!==n.ip)out.moved.push({now:n,was:p.ip});if(opened.length)out.opened.push({now:n,ports:opened});if(p.ip===n.ip&&!opened.length)out.same++;}
- out.missing=left;return out;
+ out.missing=left.filter(p=>inRange(p.ip,next.range));return out;
 }
 /** the changes in one line, or that nothing changed */
 export function changesLine(c:ScanChanges):string{
@@ -86,5 +94,6 @@ export function parseScanMemory(v:unknown):ScanMemory|undefined{
  const o=v as {range?:unknown;devices?:unknown}|null;if(!o||typeof o!=='object'||!Array.isArray(o.devices)||typeof o.range!=='string')return undefined;
  const devices=o.devices.slice(0,1100).flatMap((d):ScanEntry[]=>{if(!d||typeof d!=='object')return [];const e=d as Record<string,unknown>,name=str(e.name,40),ip=str(e.ip,40);if(!name||!ip)return [];const id=str(e.id,40),maker=str(e.maker,60),why=str(e.why,90);
   return [{name,ip,what:str(e.what,60)??'Unknown device',ports:Array.isArray(e.ports)?e.ports.filter((p):p is number=>Number.isInteger(p)).slice(0,60):[],...(id?{id}:{}),...(maker?{maker}:{}),...(why?{why}:{}),...(e.read===true?{read:true}:{})}];});
- return {range:o.range.slice(0,40),devices};
+ const by=str((o as {by?:unknown}).by,20);
+ return {range:o.range.slice(0,40),...(by?{by}:{}),devices};
 }

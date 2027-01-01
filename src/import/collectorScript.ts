@@ -8,30 +8,32 @@ export const ATLAS_COLLECTOR_SCRIPT=String.raw`#!/usr/bin/env python3
 """Network Atlas: read-only network scanner and collector (v2)
 
 Finds the devices on a network that is YOURS, or that its owner has allowed you to scan, and writes
-one file to open in Network Atlas: File > Discover & map live network (Live Ops)... > Collector JSON.
+one file to open in Network Atlas: File > Discover & map live network (Live Ops)... > Scan a Network.
 
 The easy way. It shows the network this computer is on and asks before it scans:
   python3 atlas-collector.py            (Windows: py atlas-collector.py)
 
 STRICTLY READ-ONLY
   - Scan: one ping per address, a connect-and-close on a few well-known ports of the devices that are there,
-    and what devices announce about themselves (mDNS, UPnP). It never logs in and never sends a password.
+    what devices announce about themselves (mDNS, UPnP), and the names your network's own DNS has for them.
+    It never logs in and never sends a password.
   - SNMP / SSH: only SNMP reads and "show" commands. It never sends "enable" and never enters config mode.
   - Passwords, keys, communities and URL logins are removed before anything is written.
   - Hardware addresses are not written: only the maker's half, and a code made with a key that stays on this computer.
+    Anything that looks like one, or is labelled as a serial number, is taken out of device names too.
   - It refuses public addresses, ranges over 1,024 addresses, networks this computer is not on, and running over a VPN.
 Work networks need the owner's approval first: a scan can set off their security alerts.
 
 More:
   # A range you choose
   python3 atlas-collector.py --confirm-authorized --range 192.168.1.0/24
-  # The same, and read the switches and routers that allow SNMP, following their neighbors inside the range
+  # The same, and ask the switches and routers that allow SNMP for their model, ports and neighbors, following their neighbors inside the range
   ATLAS_SNMP_COMMUNITY=readonly python3 atlas-collector.py --confirm-authorized --range 192.168.1.0/24 --community-env ATLAS_SNMP_COMMUNITY
   # Only these devices, over SNMP (needs net-snmp's snmpwalk) or SSH
   ATLAS_SNMP_COMMUNITY=readonly python3 atlas-collector.py --confirm-authorized --mode snmp --seeds 192.168.10.1,192.168.10.2 --community-env ATLAS_SNMP_COMMUNITY
   python3 atlas-collector.py --confirm-authorized --mode ssh --seeds 192.168.10.1,192.168.10.2 --user admin --vendor cisco
 """
-import argparse, hashlib, html, http.client, ipaddress, json, os, re, secrets, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, hashlib, html, http.client, ipaddress, json, os, re, secrets, shutil, socket, struct, subprocess, sys, tempfile, threading, time, unicodedata
 import urllib.parse, urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -90,6 +92,12 @@ def strip_secrets(text: str) -> str:
 _snmp_conf = {}
 _snmp_lock = threading.Lock()
 
+def in_range(ip, net):
+    try:
+        return ipaddress.ip_address(ip) in net
+    except ValueError:
+        return False
+
 def snmp_env(community):
     """snmpwalk reads the community from a private file, so it never shows in the list of running programs"""
     with _snmp_lock:
@@ -115,9 +123,12 @@ def snmp_walk(host: str, community: str, oid: str, timeout: int = 3) -> list[tup
             rows.append((parts[0], parts[1].strip().strip('"')))
     return rows
 
+NETWORK_MAKER_RE = re.compile(r"cisco|\bios\b|nx-os|arista|\beos\b|juniper|junos|aruba|aos-cx|procurve|forti|palo alto|pan-os|ubiquiti|unifi|edgeos|edgeswitch|mikrotik|routeros|netgear|tp-link|meraki|extreme|brocade|ruckus|dell.{0,20}(?:switch|networking)", re.I)
+
 def infer_vendor(descr: str) -> str:
     d = descr.lower()
-    if "arista" in d or "eos" in d: return "arista"
+    if not NETWORK_MAKER_RE.search(descr): return "generic"
+    if "arista" in d or re.search(r"\beos\b", d): return "arista"
     if "juniper" in d or "junos" in d: return "juniper"
     if "aruba" in d or "aos-cx" in d or "hewlett" in d: return "aruba"
     if "forti" in d: return "fortinet"
@@ -158,8 +169,8 @@ def collect_snmp(seeds: list[str], community: str, inside=None, follow: bool = F
         if not names and not descrs:
             print(f"[warn] no SNMP response from {host}", file=sys.stderr)
             continue
-        sys_name = short_host(names[0][1] if names else host)
-        sys_descr = descrs[0][1] if descrs else ""
+        sys_name = clean(short_host(names[0][1] if names else host)) or host
+        sys_descr = clean(descrs[0][1])[:80] if descrs else ""
         if_map = {oid.split(".")[-1]: val for oid, val in snmp_walk(host, community, OID_IF_DESCR)}
         loc_ports = {oid.split(".")[-1]: val for oid, val in snmp_walk(host, community, OID_LLDP_LOC_PORT)}
         ips = {tuple(oid.rsplit(".", 4)[-4:]): val for oid, val in snmp_walk(host, community, OID_IP_ADDR)}
@@ -186,7 +197,7 @@ def collect_snmp(seeds: list[str], community: str, inside=None, follow: bool = F
             loc_idx = tail[1] if len(tail) >= 2 else ""
             neighbors.append({
                 "localPort": loc_ports.get(loc_idx, if_map.get(loc_idx, f"Port{loc_idx}")),
-                "remoteDevice": short_host(rem_sys),
+                "remoteDevice": clean(short_host(rem_sys)) or "unnamed",
                 "remotePort": lldp_prt.get(tail, "Eth1"),
                 **({"remoteIp": lldp_ip[tail]} if tail in lldp_ip else {}),
                 "protocol": "lldp",
@@ -199,7 +210,7 @@ def collect_snmp(seeds: list[str], community: str, inside=None, follow: bool = F
             loc_idx = tail[0] if tail else ""
             neighbors.append({
                 "localPort": if_map.get(loc_idx, f"Port{loc_idx}"),
-                "remoteDevice": short_host(rem_dev),
+                "remoteDevice": clean(short_host(rem_dev)) or "unnamed",
                 "remotePort": cdp_prt.get(tail, "Eth1"),
                 "remotePlatform": cdp_plt.get(tail, ""),
                 **({"remoteIp": cdp_ip[tail]} if tail in cdp_ip else {}),
@@ -218,7 +229,7 @@ def collect_snmp(seeds: list[str], community: str, inside=None, follow: bool = F
         if follow:
             for n in neighbors:
                 ip = n.get("remoteIp", "")
-                if ip and inside is not None and ipaddress.ip_address(ip) in inside:
+                if ip and inside is not None and in_range(ip, inside):
                     queue.append(ip)
     if not devices and not follow:
         sys.exit("Error: no seed devices responded to SNMP. Check reachability and community string.")
@@ -252,7 +263,9 @@ CONNECT_TIMEOUT = 0.6
 PRIVATE = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 # 9100 (raw printing) is left out on purpose: some printers print whatever reaches it.
 SCAN_PORTS = [22, 53, 80, 139, 443, 445, 515, 548, 554, 631, 1400, 3389, 5000, 5357, 7000, 8008, 8009, 8080, 8123, 8443, 32400, 62078]
-TUNNEL_RE = re.compile(r"^(?:utun|tun|tap|ppp|wg|ipsec|gpd|cscotun|nordlynx|tailscale|zt)", re.I)
+TUNNEL_RE = re.compile(r"^(?:feth|utun|tun|tap|ppp|wg|ipsec|gpd|cscotun|nordlynx|tailscale|zt)", re.I)
+# Windows lets a VPN call its adapter "Ethernet 2": what the adapter says it is counts, not what it is called
+WIN_TUNNEL_RE = re.compile(r"vpn|virtual|tunnel|\btap\b|tap-|wintun|wireguard|anyconnect|globalprotect|pangp|forti|juniper|pulse|ivanti|zerotier|tailscale|zscaler|check ?point|sonicwall|nord|hyper-v|vmware|cloudflare|netskope|cisco", re.I)
 VIRTUAL_RE = re.compile(r"^(?:lo|docker|br-|virbr|veth|vmnet|vboxnet|bridge1\d\d|awdl|llw|ap\d)|vEthernet|VirtualBox|VMware|Loopback", re.I)
 MDNS_TYPES = ["_services._dns-sd._udp", "_airplay._tcp", "_raop._tcp", "_googlecast._tcp", "_ipp._tcp", "_ipps._tcp", "_printer._tcp",
               "_pdl-datastream._tcp", "_hap._tcp", "_smb._tcp", "_afpovertcp._tcp", "_ssh._tcp", "_sonos._tcp", "_spotify-connect._tcp",
@@ -260,6 +273,18 @@ MDNS_TYPES = ["_services._dns-sd._udp", "_airplay._tcp", "_raop._tcp", "_googlec
               "_home-assistant._tcp", "_device-info._tcp", "_rtsp._tcp", "_axis-video._tcp", "_rdlink._tcp"]
 # The only details kept from what a device announces. Everything else (serial numbers, addresses, tokens) is dropped.
 TXT_KEEP = {"md", "model", "ty", "am", "fn", "usb_mfg", "usb_mdl", "manufacturer"}
+
+
+def clean(text, mac=""):
+    """a device's own words, safe to print and to keep: no control characters, no hardware address (some printers and speakers
+    put theirs in their name), 60 characters at most"""
+    text = "".join(c if unicodedata.category(c)[0] != "C" else " " for c in str(text)[:400])
+    text = re.sub(r"(?:[0-9A-Fa-f]{2}[:-]?){5}[0-9A-Fa-f]{2}", "", text)
+    text = re.sub(r"\b(?:s/?n|serial(?:\s*(?:no|number|#))?)\b[\s.:#=]*[A-Za-z0-9-]{4,}", "", text, flags=re.I)
+    if mac:
+        h = mac[6:]
+        text = re.sub("[:-]?".join((h[:2], h[2:4], h[4:])), "", text, flags=re.I)
+    return re.sub(r"\s+", " ", text).strip(" -_.,@()[]")[:60]
 
 
 def run(cmd, timeout=15):
@@ -302,14 +327,15 @@ def parse_windows_addr(text):
     except ValueError:
         return []
     rows = rows if isinstance(rows, list) else [rows]
-    return [(r["InterfaceAlias"], r["IPAddress"], int(r["PrefixLength"]), bool(re.search(r"vpn|tunnel|wireguard|anyconnect|globalprotect", r["InterfaceAlias"], re.I)))
+    # only a physical adapter whose description does not name a VPN is trusted to be this network
+    return [(r["InterfaceAlias"], r["IPAddress"], int(r["PrefixLength"]), not r.get("Physical") or bool(WIN_TUNNEL_RE.search(f"{r.get('Description') or ''} {r['InterfaceAlias']}")))
             for r in rows if r.get("IPAddress")]
 
 
 def own_networks():
     """this computer's own networks, loopback and virtual machine networks left out"""
     if sys.platform == "win32":
-        rows = parse_windows_addr(run(["powershell", "-NoProfile", "-Command", "Get-NetIPAddress -AddressFamily IPv4 | Select-Object InterfaceAlias,IPAddress,PrefixLength | ConvertTo-Json"]))
+        rows = parse_windows_addr(run(["powershell", "-NoProfile", "-Command", "$a=@{}; Get-NetAdapter | ForEach-Object { $a[[string]$_.ifIndex]=$_ }; Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object { $n=$a[[string]$_.InterfaceIndex]; [pscustomobject]@{InterfaceAlias=$_.InterfaceAlias;IPAddress=$_.IPAddress;PrefixLength=$_.PrefixLength;Physical=[bool]($n -and $n.HardwareInterface);Description=[string]$n.InterfaceDescription} } | ConvertTo-Json"]))
     elif sys.platform.startswith("linux"):
         rows = parse_ip_addr(run(["ip", "-o", "-4", "addr", "show"]))
     else:
@@ -331,11 +357,13 @@ def default_route():
             return r.get("NextHop", ""), r.get("InterfaceAlias", "")
         except ValueError:
             return "", ""
+    # the way out is asked for by address: some VPNs leave the default route alone and add two half-internet routes over it
     if sys.platform.startswith("linux"):
         m = re.search(r"^default(?: via (\S+))? dev (\S+)", run(["ip", "-4", "route", "show", "default"]), re.M)
-        return (m.group(1) or "", m.group(2)) if m else ("", "")
-    t = run(["/sbin/route", "-n", "get", "default"])
-    gw, dev = re.search(r"gateway: (\d\S+)", t), re.search(r"interface: (\S+)", t)
+        out = re.search(r"\bdev (\S+)", run(["ip", "-4", "route", "get", "1.1.1.1"]))
+        return (m.group(1) or "") if m else "", out.group(1) if out else m.group(2) if m else ""
+    t, o = run(["/sbin/route", "-n", "get", "default"]), run(["/sbin/route", "-n", "get", "1.1.1.1"])
+    gw, dev = re.search(r"gateway: (\d\S+)", t), re.search(r"interface: (\S+)", o) or re.search(r"interface: (\S+)", t)
     return (gw.group(1) if gw else ""), (dev.group(1) if dev else "")
 
 
@@ -468,7 +496,7 @@ def parse_mdns(data):
     return out
 
 
-def listen_mdns(own_ip, seconds=4.0):
+def listen_mdns(own_ip, net, seconds=4.0):
     """address -> what that device announces. An answer counts for the address it came from, unless it names another one
     (an Apple TV answers for computers that are asleep)"""
     found = {}
@@ -489,11 +517,14 @@ def listen_mdns(own_ip, seconds=4.0):
             except socket.timeout:
                 continue
             a = parse_mdns(data)
-            owners = set(a["hosts"].values()) or {addr[0]}
-            ip = addr[0] if addr[0] in owners else next(iter(owners))
+            owners = {x for x in a["hosts"].values() if ipaddress.ip_address(x) in net} or {addr[0]}
+            ip = addr[0] if addr[0] in owners else min(owners)
+            if ipaddress.ip_address(ip) not in net:
+                continue
             f = found.setdefault(ip, {"services": set(), "names": [], "host": "", "txt": {}})
-            f["services"] |= a["services"]
-            f["names"] += [n for n in a["names"] if n not in f["names"]]
+            if len(f["services"]) < 60:
+                f["services"] |= a["services"]
+            f["names"] = (f["names"] + [n for n in a["names"] if n not in f["names"]])[:60]
             f["host"] = f["host"] or next((h for h, x in a["hosts"].items() if x == ip), "")
             f["txt"].update(a["txt"])
         s.close()
@@ -509,10 +540,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def read_upnp(url, ip):
     """a device's own description page. Only from the address that offered it, never through a proxy or a redirect, 64 KB at most"""
-    u = urllib.parse.urlsplit(url)
-    if u.scheme != "http" or u.hostname != ip:
-        return {}
     try:
+        u = urllib.parse.urlsplit(url)
+        if u.scheme != "http" or u.hostname != ip or u.username is not None:
+            return {}
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
         with opener.open(url, timeout=2) as r:
             text = r.read(65536).decode("utf-8", "replace")
@@ -520,10 +551,22 @@ def read_upnp(url, ip):
         return {}
     got = {}
     for key, tag in (("name", "friendlyName"), ("maker", "manufacturer"), ("model", "modelName"), ("type", "deviceType")):
-        m = re.search(rf"<{tag}>\s*([^<]{{1,120}}?)\s*</{tag}>", text)
+        m = re.search(rf"<{tag}>([^<]{{1,200}})</{tag}>", text)
         if m:
-            got[key] = html.unescape(m.group(1))[:60]
-    return got
+            got[key] = clean(html.unescape(m.group(1)))
+    return {k: v for k, v in got.items() if v}
+
+
+def read_all_upnp(urls, seconds=5.0):
+    """every page at once, and nobody is waited for longer than this: a device may send one letter a second"""
+    got = {}
+    ts = [threading.Thread(target=lambda ip=ip, u=u: got.__setitem__(ip, read_upnp(u, ip)), daemon=True) for ip, u in list(urls.items())[:64]]
+    for x in ts:
+        x.start()
+    end = time.time() + seconds
+    for x in ts:
+        x.join(max(0, end - time.time()))
+    return {ip: d for ip, d in list(got.items()) if d}
 
 
 def listen_upnp(own_ip, net, seconds=3.0):
@@ -548,7 +591,7 @@ def listen_upnp(own_ip, net, seconds=3.0):
         s.close()
     except OSError:
         pass
-    return {ip: d for ip, d in ((ip, read_upnp(u, ip)) for ip, u in list(urls.items())[:64]) if d}
+    return read_all_upnp(urls)
 
 
 def reverse_names(ips, seconds=4.0):
@@ -597,7 +640,13 @@ def scan_range(net, own, gateway, community="", names=True):
     say = lambda s: print(s, file=sys.stderr, flush=True)
     say(f"Scanning {net}: {len(hosts)} addresses, one ping each. This takes about a minute.")
     heard, upnp = {}, {}
-    ears = [threading.Thread(target=lambda: heard.update(listen_mdns(own["ip"]))), threading.Thread(target=lambda: upnp.update(listen_upnp(own["ip"], net)))] if ipaddress.ip_address(own["ip"]) in net else []
+
+    def listen(into, ask, *a):   # what devices announce is extra: no answer, however odd, may stop the scan
+        try:
+            into.update(ask(*a))
+        except Exception:
+            pass
+    ears = [threading.Thread(target=listen, args=(into, ask, own["ip"], net), daemon=True) for into, ask in ((heard, listen_mdns), (upnp, listen_upnp))] if ipaddress.ip_address(own["ip"]) in net else []
     for t in ears:
         t.start()
     with ThreadPoolExecutor(WORKERS) as ex:
@@ -605,7 +654,8 @@ def scan_range(net, own, gateway, community="", names=True):
     macs = {ip: m for ip, m in arp_table().items() if ip in set(hosts)}
     shared = Counter(macs.values())
     for t in ears:
-        t.join()
+        t.join(12)
+    heard, upnp = dict(heard), dict(upnp)
     inside = set(hosts)
     here = {ip: {"ping"} for ip in up}
     for ip, m in macs.items():
@@ -639,13 +689,14 @@ def scan_range(net, own, gateway, community="", names=True):
         if ip == gateway:
             seen["gateway"] = True
         if m.get("txt"):
-            seen["says"] = m["txt"]
+            seen["says"] = {k: v for k, v in ((k, clean(v, mac)) for k, v in m["txt"].items()) if v}
         if u:
-            seen["upnp"] = u if names else {k: v for k, v in u.items() if k != "name"}
+            seen["upnp"] = {k: v for k, v in ((k, clean(v, mac)) for k, v in u.items() if names or k != "name") if v}
         name = ""
         if names:
             inst = [n.split("@", 1)[-1] for svc, n in h if svc in ("_airplay._tcp", "_googlecast._tcp", "_raop._tcp", "_companion-link._tcp", "_smb._tcp", "_hap._tcp", "_ipp._tcp", "_printer._tcp")]
-            name = m.get("txt", {}).get("fn") or (inst[0] if inst else "") or m.get("host") or u.get("name") or dns.get(ip) or (socket.gethostname().split(".")[0] if ip == own["ip"] else "")
+            own_name = socket.gethostname().split(".")[0] if ip == own["ip"] else ""
+            name = next((c for c in (clean(x, mac) for x in [m.get("txt", {}).get("fn", "")] + inst + [m.get("host", ""), u.get("name", ""), dns.get(ip, ""), own_name]) if c), "")
         else:
             seen.get("says", {}).pop("fn", None)
         devices.append({"name": name or ip, "mgmtIp": ip, "seen": seen})
@@ -655,14 +706,23 @@ def scan_range(net, own, gateway, community="", names=True):
         by_ip = {d["mgmtIp"]: d for d in devices}
         for f in full["devices"]:
             old = by_ip.get(f["mgmtIp"])
-            if old:
+            if old and not f["neighbors"] and not NETWORK_MAKER_RE.search(f["model"]):   # a printer that allows SNMP is still a printer
+                old["seen"].setdefault("says", {})["snmp"] = f["model"][:60]
+            elif old:
                 f["seen"] = old["seen"]
+                f["name"] = f["name"] or old["name"]
                 old.clear()
                 old.update(f)
             else:
                 devices.append(f)
+        if not names:
+            label = {d["name"]: d["mgmtIp"] for d in devices}
+            for d in devices:
+                for n in d.get("neighbors", []):
+                    n["remoteDevice"] = label.setdefault(n["remoteDevice"], n.get("remoteIp") or f"neighbor-{len(label) + 1}")
+                d["name"] = d["mgmtIp"]
     return {"schema": SCHEMA, "collectedAt": datetime.now(timezone.utc).isoformat(), "source": "range-scan",
-            "scan": {"range": str(net), "gateway": gateway if gateway and ipaddress.ip_address(gateway) in net else "", "seconds": round(time.time() - began), "triedSnmp": bool(community)},
+            "scan": {"range": str(net), "gateway": gateway if gateway and ipaddress.ip_address(gateway) in net else "", "seconds": round(time.time() - began), "triedSnmp": bool(community), "by": hashlib.sha256(key + b"computer").hexdigest()[:10]},
             "devices": devices}
 
 
@@ -739,7 +799,7 @@ def main() -> None:
         for d in snap["devices"]:
             print(f"  {d['mgmtIp']:<15}  {d['name']}")
         print(f"{len(snap['devices'])} devices found in {snap['scan']['seconds']} seconds.")
-    print(f"Saved {os.path.abspath(args.out)}\nOpen it in Network Atlas: File > Discover & map live network (Live Ops)... > Collector JSON.")
+    print(f"Saved {os.path.abspath(args.out)}\nOpen it in Network Atlas: File > Discover & map live network (Live Ops)... > Scan a Network.")
 
 if __name__ == "__main__":
     try:

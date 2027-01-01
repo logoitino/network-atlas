@@ -1,6 +1,7 @@
 /* Design data views over a board: bill of materials, IP plan, interface addresses, cabling schedule,
    VLAN list and per-device configuration files. All pure and deterministic (no clocks, no random ids):
    rows are ordered by device name and port order, never by internal ids. */
+import {STAND_IN,seenOnly} from '../import/scanFacts.ts';
 import {CABLE_TYPES,at,deviceUnits,ports,rackLabel,rackStandard,type Board,type Cable,type CableType,type Device} from '../board.ts';
 import {ip2n,n2ip} from '../shared/num.ts';
 import {hasDualPsu,linkDetail,portOptic,psuBays,transceivers,type OpticKind} from '../hardware.ts';
@@ -64,8 +65,11 @@ function opticPart(d:Device,p:string,o:string):{model:string;item:string}{
  if(o==='LR')return rate===1?{model:cisco?'GLC-LH-SMD':'1000BASE-LX SFP',item:'1G LX SFP · 1310 nm single-mode'}:{model:cisco?(rate===25?'SFP-25G-LR-S':'SFP-10G-LR'):`${rate}GBASE-LR SFP${rate===25?'28':'+'}`,item:`${rate}G LR SFP${rate===25?'28':'+'} · 1310 nm single-mode`};
  return {model:o,item:transceivers[o as OpticKind]?.label??o};
 }
-export function bom(b:Board):Bom{
- const rows:BomRow[]=[],add=(r:BomRow)=>{const p=r.key?price(b,r.key)??price(b,r.model):price(b,r.model);rows.push({...r,...(p!==undefined?{unitPrice:p,total:Math.round(p*r.qty*100)/100}:{})});};
+/** v86: a device a scan only saw is drawn with stand-in hardware, and its cables are a guess: neither belongs in a parts or cable list */
+const withoutSeen=(b:Board)=>{const seen=seenOnly(b);return seen.size?{b:{...b,devices:b.devices.filter(d=>!seen.has(d.id)),cables:b.cables.filter(c=>!seen.has(c.a.device)&&!seen.has(c.b.device))},seen:b.devices.filter(d=>seen.has(d.id)&&!d.name.startsWith(STAND_IN))}:{b,seen:[]};};
+export function bom(b0:Board):Bom{
+ const {b,seen}=withoutSeen(b0);
+ const rows:BomRow[]=seen.length?[{category:'Chassis',item:'Seen in a network scan, hardware not identified',model:'—',qty:seen.length,notes:seen.slice(0,40).map(d=>d.name).join(', ')}]:[],add=(r:BomRow)=>{const p=r.key?price(b,r.key)??price(b,r.model):price(b,r.model);rows.push({...r,...(p!==undefined?{unitPrice:p,total:Math.round(p*r.qty*100)/100}:{})});};
  const tally=<T,>(m:Map<string,T&{qty:number;names:string[]}>,k:string,init:T,name:string)=>{const e=m.get(k)??(m.set(k,{...init,qty:0,names:[]}),m.get(k)!);e.qty++;e.names.push(name);};
  const names=(list:string[])=>list.length<=6?list.join(', '):`${list.slice(0,4).join(', ')} … (+${list.length-4})`;
  // chassis (everything except rack power) grouped by role + exact model
@@ -174,7 +178,7 @@ export function vlanTable(b:Board):VlanRow[]{
 export type CableEnd={device:string;port:string;rack?:string;unit?:number};
 export type CableRow={id:string;from:CableEnd;to:CableEnd;/** Human label, e.g. 'Cat6 Ethernet' */type:string;/** Cable type key, e.g. 'cat6-ethernet' */typeKey:string;length_m:number;label:string;status:'up'|'down';cable:string};
 const RANK:Record<string,number>={router:0,firewall:1,switch:2,patch:3,server:4,ap:5,phone:6,workstation:7,power:8};
-export function cablingSchedule(b:Board):CableRow[]{
+export function cablingSchedule(b0:Board):CableRow[]{const b=withoutSeen(b0).b;
  const end=(e:Cable['a']):CableEnd&{d:Device;idx:number}=>{const d=at(b,e.device)!,r=b.racks.find(x=>x.id===d?.rack);return {d,idx:ports(d).indexOf(e.port),device:d.name,port:portName(d,e.port),...(r?{rack:rackLabel(b,r.id)||r.name,unit:d.unit}:{})};};
  const rows=b.cables.filter(c=>at(b,c.a.device)&&at(b,c.b.device)).map(c=>{
   let x=end(c.a),y=end(c.b);

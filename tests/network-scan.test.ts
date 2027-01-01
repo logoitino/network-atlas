@@ -13,6 +13,7 @@ import {carrier,parseBoard} from '../src/board.ts';
 import {overlaps} from '../src/planner/layout.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
 import {runHostCommand} from '../src/hostShell.ts';
+import {bom,cablingSchedule} from '../src/export/data.ts';
 
 const inTmp=(f:(dir:string,script:string)=>void)=>{const dir=mkdtempSync(join(tmpdir(),'atlas-scan-'));try{const s=join(dir,'atlas-collector.py');writeFileSync(s,ATLAS_COLLECTOR_SCRIPT);f(dir,s);}finally{rmSync(dir,{recursive:true,force:true});}};
 /** run Python with the script loaded as module `m` */
@@ -41,9 +42,9 @@ en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
 \\tinet 192.168.1.23 netmask 0xffffff00 broadcast 192.168.1.255
 utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1380
 \\tinet 10.1.2.3 --> 10.1.2.3 netmask 0xffffffff'''
-print(json.dumps([m.parse_ifconfig(mac),m.parse_ip_addr("2: wlan0    inet 10.0.0.5/24 brd 10.0.0.255 scope global wlan0\\n5: tun0    inet 10.9.0.2 peer 10.9.0.1/32 scope global tun0"),m.parse_windows_addr('{"InterfaceAlias":"Wi-Fi","IPAddress":"192.168.0.9","PrefixLength":24}'),
+print(json.dumps([m.parse_ifconfig(mac),m.parse_ip_addr("2: wlan0    inet 10.0.0.5/24 brd 10.0.0.255 scope global wlan0\\n5: tun0    inet 10.9.0.2 peer 10.9.0.1/32 scope global tun0"),m.parse_windows_addr('[{"InterfaceAlias":"Wi-Fi","IPAddress":"192.168.0.9","PrefixLength":24,"Physical":true,"Description":"Intel(R) Wi-Fi 6 AX201"},{"InterfaceAlias":"Ethernet 2","IPAddress":"10.20.30.4","PrefixLength":24,"Physical":true,"Description":"Cisco AnyConnect Virtual Miniport Adapter"},{"InterfaceAlias":"Contoso","IPAddress":"10.20.31.4","PrefixLength":24,"Physical":false,"Description":"Contoso"}]'),
 m.parse_arp("? (192.168.1.1) at a4:b1:0:2:3:4 on en0 ifscope [ethernet]\\n? (192.168.1.9) at (incomplete) on en0\\n? (224.0.0.251) at 1:0:5e:0:0:fb on en0"),m.parse_arp("192.168.1.7 dev eth0 lladdr b8:27:eb:11:22:33 REACHABLE\\n192.168.1.8 dev eth0 FAILED"),m.parse_arp("  192.168.0.1           b8-27-eb-11-22-33     dynamic\\n  192.168.0.255         ff-ff-ff-ff-ff-ff     static")]))`));
- assert.deepEqual(o[0].slice(1),[['en0','192.168.1.23',24,false],['utun4','10.1.2.3',32,true]]);assert.deepEqual(o[1],[['wlan0','10.0.0.5',24,false],['tun0','10.9.0.2',32,true]]);assert.deepEqual(o[2],[['Wi-Fi','192.168.0.9',24,false]]);
+ assert.deepEqual(o[0].slice(1),[['en0','192.168.1.23',24,false],['utun4','10.1.2.3',32,true]]);assert.deepEqual(o[1],[['wlan0','10.0.0.5',24,false],['tun0','10.9.0.2',32,true]]);assert.deepEqual(o[2],[['Wi-Fi','192.168.0.9',24,false],['Ethernet 2','10.20.30.4',24,true],['Contoso','10.20.31.4',24,true]]);
  assert.deepEqual(o[3],{'192.168.1.1':'A4B100020304'});assert.deepEqual(o[4],{'192.168.1.7':'B827EB112233'});assert.deepEqual(o[5],{'192.168.0.1':'B827EB112233'});
 });
 test('v86: a hostile answer from the network cannot hang or break it, or send it elsewhere',()=>{
@@ -63,13 +64,13 @@ up={"192.168.1.1","192.168.1.23","192.168.1.40"}
 m.ping=lambda ip:ip in up
 m.arp_table=lambda:{**{f"192.168.1.{i}":"A4B100020304" for i in range(1,255) if i not in (40,77)},"192.168.1.40":"008077AABBCC","192.168.1.77":"3E1122334455"}
 m.open_ports=lambda ip:{"192.168.1.1":[53,80],"192.168.1.40":[631]}.get(ip,[])
-m.listen_mdns=lambda ip:{"192.168.1.40":{"services":{"_ipp._tcp"},"names":[("_ipp._tcp","Brother HL")],"host":"BRN1","txt":{"ty":"HL-L2350DW"}},"10.9.9.9":{"services":set(),"names":[],"host":"","txt":{}}}
+m.listen_mdns=lambda ip,net:{"192.168.1.40":{"services":{"_ipp._tcp"},"names":[("_ipp._tcp","Brother HL")],"host":"BRN1","txt":{"ty":"HL-L2350DW"}},"10.9.9.9":{"services":set(),"names":[],"host":"","txt":{}}}
 m.listen_upnp=lambda ip,net:{"192.168.1.1":{"name":"Router","maker":"TP-Link"}}
 m.reverse_names=lambda ips:{}
 with contextlib.redirect_stderr(io.StringIO()):a=m.scan_range(net,own,"192.168.1.1");b=m.scan_range(net,own,"192.168.1.1",names=False)
 print(json.dumps([a,b]))`);
  const [a,b]=JSON.parse(raw);assert.deepEqual(a.devices.map((d:{mgmtIp:string})=>d.mgmtIp),['192.168.1.1','192.168.1.23','192.168.1.40','192.168.1.77']);
- assert.doesNotMatch(raw,/AABBCC|00020304|3E1122/,'no full hardware address in the file');assert.equal(a.devices[2].seen.oui,'008077');assert.equal(a.devices[3].seen.privateAddress,true);assert.equal(a.devices[3].seen.oui,undefined);assert.equal(a.devices[2].seen.id.length,12);
+ assert.doesNotMatch(raw,/AABBCC|00020304|3E1122/,'no full hardware address in the file');assert.equal(a.devices[2].seen.oui,'008077');assert.equal(a.devices[3].seen.privateAddress,true);assert.equal(a.devices[3].seen.oui,undefined);assert.equal(a.devices[2].seen.id.length,12);assert.equal(a.devices[2].name,'Brother HL');
  assert.equal(a.devices[2].seen.id,b.devices[2].seen.id,'the same device has the same code in the next scan');assert.ok(!/Brother HL|BRN1|"Router"/.test(JSON.stringify(b)),'--no-names leaves names out');
 });
 test('v86: with SNMP it follows neighbors, but never leaves the range',()=>{
@@ -126,4 +127,64 @@ test('v86: a broken or hostile file never throws',()=>{
  for(const s of [null,5,[],{ports:'x',how:5,services:{},says:[1],upnp:'x'},{ports:[1e9,-1,'5'],how:[null],oui:'zz',id:{}}])parseSeen(s);
  for(const s of [null,5,{range:5,devices:[]},{range:'x',devices:[null,5,{name:1},{name:'a',ip:'b',ports:'x'}]}])parseScanMemory(s);
  for(const x of [{scan:5},{scan:{range:'x'}},{scan:{range:'192.168.1.0/99'}},{devices:[{name:'<img src=x onerror=alert(1)>',mgmtIp:'192.168.1.3',seen:IDLE}]},{devices:[]}]){const r=parseDiscoveryInput(SCAN([dev('192.168.1.1','R')],x));assert.ok(typeof r.ok==='boolean');if(r.ok)assert.ok(r.devices.every(d=>/^[\w.-]+$/.test(d.name)));}
+});
+
+/* the first review of v86 found each of these */
+test('v86: no hardware address or marked serial number hides in a name, and nothing a device says can drive the terminal',()=>{
+ const o=JSON.parse(py(`print(json.dumps([m.clean(*a) for a in [("Sonos-949F3E123456",),("BRW0080927AFBCE",),("HP LaserJet SN VNB3K12345 [3c:52:82:ab:cd:ef]",),("NPI3C5282","94C6913C5282"),("NAD0080927AFBCE",),("Brother HL-L2350DW series",),("Living Room TV",),("\\x1b[2J\\x07Evil\\r\\n  10.0.0.1  Router\\u202e",),("x"*500,)]]))`)) as string[];
+ assert.deepEqual(o.slice(0,2),['Sonos','BRW']);assert.doesNotMatch(o[2],/VNB3|3c|ab:cd/i);assert.match(o[2],/HP LaserJet/);assert.equal(o[3],'NPI');assert.doesNotMatch(o[4],/0080927/);assert.deepEqual(o.slice(5,7),['Brother HL-L2350DW series','Living Room TV']);assert.doesNotMatch(o[7],/[\x00-\x1f\u202e]/);assert.equal(o[8].length,60);
+});
+test('v86: a device that answers one letter at a time, or with a page of spaces, cannot hold the scan up',()=>{
+ const o=JSON.parse(py(`import socket,threading,time
+s=socket.socket();s.bind(("127.0.0.1",0));s.listen()
+def one(c):
+  try:
+    c.send(b"HTTP/1.1 200 OK\\r\\n")
+    while True:c.send(b"X");time.sleep(.3)
+  except OSError:pass
+def serve():
+  while True:threading.Thread(target=one,args=(s.accept()[0],),daemon=True).start()
+threading.Thread(target=serve,daemon=True).start()
+t=time.time();a=m.read_all_upnp({"127.0.0.1":f"http://127.0.0.1:{s.getsockname()[1]}/","10.0.0.2":"http://["},2);took=time.time()-t
+class R:
+  def __enter__(s):return s
+  def __exit__(s,*a):pass
+  def read(s,n):return b"<friendlyName>"+b" "*65000
+m.urllib.request.build_opener=lambda *a:type("O",(),{"open":lambda s,u,timeout:R()})()
+t=time.time();m.read_upnp("http://10.0.0.1/","10.0.0.1");print(json.dumps([a,took,time.time()-t]))`));
+ assert.deepEqual(o[0],{});assert.ok(o[1]<8,`slow page: ${o[1]} s`);assert.ok(o[2]<3,`page of spaces: ${o[2]} s`);
+});
+test('v86: a VPN that leaves the default route alone is still noticed',()=>{
+ assert.deepEqual(JSON.parse(py(`import sys as S
+S.platform="linux"
+m.run=lambda c,timeout=15:"default via 192.168.1.1 dev wlan0" if c[3]=="show" else "1.1.1.1 dev tun0 src 10.8.0.2"
+a=m.default_route();S.platform="darwin"
+m.run=lambda c,timeout=15:"  gateway: 192.168.1.1\\n  interface: en0\\n" if c[3]=="default" else "  interface: utun5\\n"
+print(json.dumps([a,m.default_route(),bool(m.TUNNEL_RE.match("feth1234")),m.in_range("999.1.1.1",m.ipaddress.ip_network("10.0.0.0/8"))]))`)),[['192.168.1.1','tun0'],['192.168.1.1','utun5'],true,false]);
+});
+test('v86: a printer that allows SNMP stays a printer, and --no-names holds with SNMP too',()=>{
+ const o=py(`import ipaddress,io,contextlib
+net=ipaddress.ip_network("192.168.1.0/24")
+m.ping=lambda ip:ip in ("192.168.1.2","192.168.1.40");m.arp_table=lambda:{};m.open_ports=lambda ip:[631] if ip.endswith("40") else [22];m.listen_mdns=lambda *a:{};m.listen_upnp=lambda *a:{};m.reverse_names=lambda ips:{}
+m.collect_snmp=lambda ips,c,n,f:{"devices":[{"name":"LobbyPrinter","mgmtIp":"192.168.1.40","vendor":"generic","model":"HP ETHERNET MULTI-ENVIRONMENT","role":"switch","interfaces":[{"name":"eth0"}],"neighbors":[]},{"name":"CORE-SECRET","mgmtIp":"192.168.1.2","vendor":"cisco","model":"Cisco IOS C9300","role":"switch","interfaces":[],"neighbors":[{"localPort":"Te1/1/1","remoteDevice":"FAR-SECRET","remotePort":"Te1","protocol":"lldp"}]}]}
+with contextlib.redirect_stderr(io.StringIO()):print(json.dumps([m.scan_range(net,{"ip":"192.168.1.2"},"","ro",n) for n in (True,False)]))`);
+ const [a,b]=JSON.parse(o);assert.doesNotMatch(JSON.stringify(b),/SECRET|Lobby/);
+ const r=parseDiscoveryInput(JSON.stringify(a)),e=r.board.liveOps!.scan!.devices;assert.equal(e.find(d=>d.ip==='192.168.1.40')!.what,'Printer');assert.equal(e.find(d=>d.ip==='192.168.1.40')!.read,undefined);assert.equal(e.find(d=>d.ip==='192.168.1.2')!.read,true);
+ assert.equal(parseDiscoveryInput(JSON.stringify(b)).board.liveOps!.linkCount,1);
+});
+test('v86: comparing scans of different ranges or from different computers does not invent changes',()=>{
+ const mem=(range:string,by:string,l:[string,string,string][])=>({range,by,devices:l.map(([ip,name,id])=>({ip,name,id,what:'x',ports:[]}))});
+ const a=mem('192.168.0.0/23','A',[['192.168.0.5','TV','1'],['192.168.1.9','NAS','2']]);
+ const c=compareScans(a,mem('192.168.0.0/23','B',[['192.168.0.5','TV','8'],['192.168.1.9','NAS','9']]));assert.equal(changesLine(c),'Nothing changed');assert.equal(c.otherComputer,true);
+ const d=compareScans(a,mem('192.168.0.0/24','A',[['192.168.0.5','TV','1']]));assert.equal(changesLine(d),'Nothing changed');assert.equal(d.partly,true);
+});
+test('v86: big networks, and names that repeat across subnets, keep every device',()=>{
+ const r=parseDiscoveryInput(JSON.stringify({schema:'network-atlas-collector-v1',source:'range-scan',scan:{range:'192.168.0.0/22',gateway:'192.168.0.1'},devices:Array.from({length:1022},(_,i)=>dev(`192.168.${(i+1)>>8}.${(i+1)&255}`,'iPhone'))}));
+ assert.ok(r.ok,r.error);assert.equal(r.board.liveOps!.deviceCount,1022);assert.equal(parseBoard(JSON.stringify(r.board)).devices.length,r.board.devices.length);
+});
+test('v86: guesses the first review got wrong, and a parts list without invented hardware',()=>{
+ const what=(s:Partial<Seen>)=>identify('x',{...IDLE,...s}).what;
+ assert.equal(what({services:['_airplay._tcp'],says:{manufacturer:'Samsung'}}),'TV or streaming box');assert.equal(what({services:['_ipp._tcp','_smb._tcp'],says:{model:'MacBookPro18,3'}}),'Mac');assert.equal(what({services:['_ipp._tcp'],upnp:{maker:'Synology'}}),'Network storage');
+ const b=parseDiscoveryInput(SCAN([dev('192.168.1.1','Router',{gateway:true}),dev('192.168.1.5','TV')])).board,rows=bom(b).rows;
+ assert.equal(rows.find(x=>/not identified/.test(x.item))!.qty,2);assert.doesNotMatch(JSON.stringify(rows),/Archer|C9300|Precision|cat6/i);assert.deepEqual(cablingSchedule(b),[]);
 });

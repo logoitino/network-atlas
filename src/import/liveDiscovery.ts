@@ -13,7 +13,7 @@ import type {NetConfig} from '../net/types.ts';
 import {seatCabledOptics} from '../opticsSeat.ts';
 import {markSaved} from '../planner/index.ts';
 import {Kit} from '../planner/kit.ts';
-import {identify,mapName,parseSeen,type Draw,type ScanEntry,type Seen} from './scanFacts.ts';
+import {STAND_IN,identify,mapName,parseSeen,type Draw,type ScanEntry,type Seen} from './scanFacts.ts';
 
 export type DiscoveredVendor='cisco'|'arista'|'juniper'|'aruba'|'fortinet'|'paloalto'|'ubiquiti'|'generic';
 export type DiscoveredRole='router'|'firewall'|'core-switch'|'switch'|'ap'|'server'|'workstation';
@@ -701,8 +701,8 @@ function replayDeviceCli(board:Board,devId:string,lines:string[]):{board:Board;s
 }
 
 /** the range a scan covered */
-export type ScanInfo={range:string;gateway?:string;prefix:number;triedSnmp?:boolean};
-const STAND_IN='LAN-wiring-not-seen',STAND_IN_PORTS=44;
+export type ScanInfo={range:string;gateway?:string;prefix:number;triedSnmp?:boolean;by?:string};
+const STAND_IN_PORTS=44;
 
 /** A range scan knows who is there, not the cables. Every device without a known link hangs off a stand-in switch that says so,
  *  and the router stands above it. Real links (LLDP / CDP from devices that could be read) stay as they are. */
@@ -810,7 +810,7 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
  // a range scan: the router on top, the stand-in under it, everything else in rows below
  if(opts?.scan){
   const top=allDevs.filter(d=>!d.standIn&&tierOf(d.role)===0),mid=allDevs.filter(d=>d.standIn||tierOf(d.role)===1||d.role==='switch'&&!d.standIn),low=allDevs.filter(d=>!top.includes(d)&&!mid.includes(d)).sort((a,b)=>ipOrder(a.mgmtIp)-ipOrder(b.mgmtIp));
-  const cols=Math.max(3,Math.min(10,Math.ceil(Math.sqrt(low.length*2.4)))),wide=300,tall=230,row=(list:DiscoveredDevice[],y:number,w:number)=>list.forEach((d,i)=>pos.set(d.name,{x:Math.round(1200+(i-(list.length-1)/2)*w),y}));
+  const cols=Math.max(3,Math.ceil(Math.sqrt(low.length*2.4))),wide=300,tall=230,mid0=Math.max(1200,Math.round(cols*wide/2)),row=(list:DiscoveredDevice[],y:number,w:number)=>list.forEach((d,i)=>pos.set(d.name,{x:Math.round(mid0+(i-(list.length-1)/2)*w),y}));
   row(top,100,560);row(mid,340,760);
   for(let i=0;i<low.length;i+=cols)row(low.slice(i,i+cols),600+Math.floor(i/cols)*tall,wide);
  }
@@ -884,7 +884,7 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
  if(opts?.scan){
   const read=allDevs.filter(d=>d.seen&&!d.what).length,quiet=allDevs.filter(d=>d.seen&&d.seen.how.length===1&&d.seen.how[0]==='arp').length;
   warnings.unshift(`A scan sees who is there, not the cables or the Wi-Fi: the links through “${STAND_IN}” are drawn so you can work with the map, they were not seen.`);
-  if(opts.scan.triedSnmp)warnings.push(read?`${read} device(s) allowed SNMP and were read in full; the others were only seen.`:'No device allowed SNMP with that community, so all of them were only seen.');
+  if(opts.scan.triedSnmp)warnings.push(read?`${read} device(s) allowed SNMP: their model, addresses and neighbors were read. The others were only seen.`:'No device allowed SNMP with that community, so all of them were only seen.');
   if(quiet)warnings.push(`${quiet} device(s) were there but did not answer a ping. Phones do that while they sleep.`);
  }
  if(anyCredsStripped)warnings.unshift('Credentials/passwords were stripped on import and are not stored in the board.');
@@ -1005,7 +1005,7 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   readOnly:true,
   deviceCount:allDevs.filter(d=>!d.standIn).length,
   linkCount:appliedLinks.filter(l=>l.protocol!=='assumed').length,
-  ...(opts?.scan?{scan:{range:opts.scan.range,devices:allDevs.filter(d=>!d.standIn).map(scanEntry)}}:{}),
+  ...(opts?.scan?{scan:{range:opts.scan.range,...(opts.scan.by?{by:opts.scan.by}:{}),devices:allDevs.filter(d=>!d.standIn).map(scanEntry)}}:{}),
  };
  let validBoard:Board;
  try{
@@ -1028,9 +1028,9 @@ const ipOrder=(ip?:string)=>(ip??'').split('.').reduce((a,o)=>a*256+(Number(o)||
 const scanEntry=(d:DiscoveredDevice):ScanEntry=>({name:d.name,ip:d.mgmtIp??'',what:d.what??(d.role==='core-switch'?'Switch':d.role[0].toUpperCase()+d.role.slice(1)),ports:d.seen?.ports??[],...(d.seen?.id?{id:d.seen.id}:{}),...(d.maker?{maker:d.maker}:{}),...(d.why?{why:d.why}:{}),...(d.what?{}:{read:true})});
 /** the range block of a scan file, or undefined when the file is an older collector snapshot */
 function readScanInfo(v:unknown):ScanInfo|undefined{
- const o=v as {range?:unknown;gateway?:unknown;triedSnmp?:unknown}|null;if(!o||typeof o!=='object'||typeof o.range!=='string')return undefined;
+ const o=v as {range?:unknown;gateway?:unknown;triedSnmp?:unknown;by?:unknown}|null;if(!o||typeof o!=='object'||typeof o.range!=='string')return undefined;
  const m=/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(o.range);if(!m||Number(m[2])>32)return undefined;
- return {range:o.range,prefix:Number(m[2]),...(typeof o.gateway==='string'&&/^\d{1,3}(\.\d{1,3}){3}$/.test(o.gateway)?{gateway:o.gateway}:{}),...(o.triedSnmp===true?{triedSnmp:true}:{})};
+ return {range:o.range,prefix:Number(m[2]),...(typeof o.gateway==='string'&&/^\d{1,3}(\.\d{1,3}){3}$/.test(o.gateway)?{gateway:o.gateway}:{}),...(o.triedSnmp===true?{triedSnmp:true}:{}),...(typeof o.by==='string'&&/^\w{1,20}$/.test(o.by)?{by:o.by}:{})};
 }
 
 /** Main entry point: auto-detects Collector JSON (`network-atlas-collector-v1`) OR multi-vendor CLI capture text.
@@ -1068,7 +1068,7 @@ export function parseDiscoveryInput(raw:string,siteName?:string):DiscoveryResult
     const rec=d as Record<string,unknown>;
     const seen=scan?parseSeen(rec.seen):undefined,ip=typeof rec.mgmtIp==='string'?rec.mgmtIp:'';
     let name=seen&&typeof rec.name==='string'?mapName(rec.name)||ip:cleanName(rec.name);
-    if(seen&&taken.has(name.toLowerCase()))name=`${name}-${ip.split('.').pop()}`; // two phones may both be called iPhone
+    for(let k=1;seen&&k<=4&&taken.has(name.toLowerCase());k++)name=`${mapName(String(rec.name))||'device'}-${ip.split('.').slice(-k).join('-')}`; // two phones may both be called iPhone
     taken.add(name.toLowerCase());
     if(!name)return fail(`Invalid Collector JSON: devices[${i}] is missing a valid string "name".`);
     const vlans:Record<number,string>={};
