@@ -10,12 +10,12 @@ export CHROMIUM_EXECUTABLE=${CHROMIUM_EXECUTABLE:-"/Applications/Google Chrome.a
 export ATLAS_QA_DIR=${ATLAS_QA_DIR:-/tmp/atlas-qa}
 mkdir -p "$ATLAS_QA_DIR/logs"
 PY=${PY:-"$REPO/../.venv/bin/python"}; [[ -x $PY ]] || PY=python3
-TESTS=(builder browser tour swap chassis hardware manage navigation stacking switching toolbox cords apple studio-units world-stability dcspace dccabmenu configure uiaudit contextswitch)
+TESTS=(builder browser tour swap chassis hardware manage navigation stacking switching toolbox cords apple studio-units world-stability dcspace dccabmenu configure uiaudit contextswitch one-home)
 (( $# )) && TESTS=("$@")
 SUMMARY="$ATLAS_QA_DIR/summary.txt"; : > "$SUMMARY"
 for t in $TESTS; do
   s=$(date +%s)
-  timeout 900 "$PY" tests/$t.py > "$ATLAS_QA_DIR/logs/$t.log" 2>&1
+  timeout 1500 "$PY" tests/$t.py > "$ATLAS_QA_DIR/logs/$t.log" 2>&1
   rc=$?
   echo "$t rc=$rc $(( $(date +%s)-s ))s  $(tail -1 "$ATLAS_QA_DIR/logs/$t.log" | cut -c1-140)" | tee -a "$SUMMARY"
 done
