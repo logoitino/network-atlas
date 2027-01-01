@@ -20,7 +20,7 @@ SAME_ACTION = [
     ({'Labs ▸ Guide me through a difficult setup…', 'Search'}, 'the same search box, opened on the guided setups'),
 ]
 SAME_NAME = {}
-SUBMENUS = ('Colour cables by', '3D cables', 'Workspace', 'CLI', 'Test & tools', 'Activities', 'Learning level', 'Export', 'Import from another program')   # the other lists (gear, cables, labs, places) are the catalog itself
+CATALOG = ('Device', 'Cable', 'Load lab', 'Build a real place', 'Scenario', 'Walk me through it')   # lists of gear, labs and lessons: each line is a different thing. Every other submenu is opened and pressed
 PAGES = ('studio/plan', 'studio/design', 'studio/materials', 'studio/build', 'studio/handover', 'plans', 'exams', 'arcade', 'optics', 'visuals', 'exercises')
 SKIP = ('New workspace', 'Save to file', 'Open project file', 'Restore previous', 'Undo', 'Redo', 'Delete', 'Back', 'Forward', 'Discover')   # change or replace the board, or open a file window
 LOOK = """()=>{const vis=e=>{const q=e.getBoundingClientRect();return q.width>2&&q.height>2&&getComputedStyle(e).visibility==='visible'};
@@ -60,7 +60,7 @@ def job(a):
             full = name if kind == 'frame' else ('Learn ▾' if kind == 'learn' else where) + ' ▸ ' + name
             if name.startswith(SKIP) or e.is_disabled(): continue
             if e.get_attribute('aria-haspopup'):
-                if kind != 'menu' or not name.startswith(SUBMENUS): continue
+                if kind != 'menu' or name.startswith(CATALOG): continue
                 e.click(); pg.wait_for_timeout(200); k = pg.locator('.menu-list').last.locator(':scope > li > button').count()
                 for j in range(k):
                     if j: start(); loc().nth(i).click(); pg.wait_for_timeout(200)

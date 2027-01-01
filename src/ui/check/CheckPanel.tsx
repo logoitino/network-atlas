@@ -14,12 +14,12 @@ type Level='beginner'|'intermediate'|'expert';
 export type CheckHost={onShow:(d:Diagnosis,f?:Fault)=>void;onClearShow:()=>void;onTypeIt:(device:string,lines:string[])=>void;onDoIt:(b:Board,msg:string)=>void;onGoals:(g:{goal:Goal;label:string}[]|undefined)=>void};
 type Own={goal:Goal;label:string};
 
-export function CheckPanel({board,rt,level,host,compact,onClose,runToken,tab='setup',onTab,health,healthCount}:{/** v85: the health check is this panel's second tab */tab?:'setup'|'health';onTab?:(t:'setup'|'health')=>void;health?:ReactNode;healthCount?:number;board:Board;rt?:NetRuntime;level:Level;host:CheckHost;compact?:boolean;onClose?:()=>void;/** bump to re-run (keyboard / toolbar) */runToken?:number}){
+export function CheckPanel({board,rt,level,host,compact,onClose,runToken,tab='setup',onTab,health,healthCount,unfold}:{/** bump: someone asked for the health again */unfold?:number;/** v85: the health check is this panel's second tab */tab?:'setup'|'health';onTab?:(t:'setup'|'health')=>void;health?:ReactNode;healthCount?:number;board:Board;rt?:NetRuntime;level:Level;host:CheckHost;compact?:boolean;onClose?:()=>void;/** bump to re-run (keyboard / toolbar) */runToken?:number}){
  const lv=level==='intermediate'?'expert':level; // learn's explanations come in two depths
  /* v41 QA: on a phone the panel is a bottom sheet that opens in "peek" — the score and the first cause — and expands on tap */
  const phone=typeof window!=='undefined'&&window.matchMedia?.('(max-width: 600px)').matches&&!compact;
  const [peek,setPeek]=useState(phone&&tab!=='health');
- useEffect(()=>{if(tab==='health')setPeek(false);},[tab,runToken]); /* asked for the health: show it, not the folded strip */
+ useEffect(()=>{if(tab==='health')setPeek(false);},[tab,unfold]); /* asked for the health: show it, not the folded strip */
  const [walk,setWalk]=useState<FixWalk|null>(null),[open,setOpen]=useState<number|undefined>(undefined),[builder,setBuilder]=useState(false),[need,setNeed]=useState<false|'recheck'|'restart'>(false);
  /* v45 QA P1-3/P1-4: the first cause is the protocol fault that explains the rest, never an unused OOB cable (rank.ts) — and, once the
     engine's root causes are in (computed when the browser is idle), its order */
