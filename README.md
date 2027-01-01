@@ -2,6 +2,19 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v86 — Scan a network and map it
+
+Ian: "Is there a way we can add a scanner to map out the network?" and "Yes build and scan my home network".
+
+- **Where:** File ▸ Discover & map live network (Live Ops)… ▸ **Scan a Network**. A web page cannot scan a network, so a small Python script does it from a computer that is on it. Run with no options, it shows the network it found and asks before it scans.
+- **What it does:** one ping per address, a connect-and-close on a short list of well-known ports of the devices that are there, and what devices announce about themselves (mDNS, UPnP). No logins, nothing changed. About a minute for a home network.
+- **What it refuses:** public addresses, more than 1,024 addresses, a network the computer is not on, running over a VPN, and running with nobody to ask.
+- **The map:** each device with what it probably is and why ("Printer: it offers printing"). A scan sees who is there, not the cables or the Wi-Fi, so the devices hang off a stand-in that says so, and the links are not counted as seen.
+- **Scan again** to see what is new, missing, at a new address, or offering something new. The live page cannot keep your work between visits, so an earlier scan file can be opened to compare with.
+- **Switches and routers that allow read-only SNMP** are read in full, and their neighbors are followed inside the range only. The community no longer shows in the list of running programs.
+- **Private by design:** full hardware addresses, serial numbers and passwords never reach the file. `--no-names` leaves device names out too.
+- **Code:** `src/import/collectorScript.ts` (the script), `scanFacts.ts` (what a device is, comparing scans), `ouiData.ts` (makers, from the IEEE list). Tests: `tests/network-scan.test.ts`, `tests/network-scan.py`.
+
 ## v85 — One home for everything
 
 The app had grown two Learn menus, labs in three places, three buttons for the same PDF, and two health checks. Now each action has one place, and a check keeps it that way.

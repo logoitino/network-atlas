@@ -70,3 +70,17 @@ main.builder .lo-ops-btn:hover{background:#e2eef5;color:#0b1d28}
  .lo-ops-bar{padding:5px 10px;font-size:11.5px}
  .lo-ops-meta{display:none}
 }
+
+/* v86 range scan */
+.lo-steps{margin:0;padding-left:20px;display:grid;gap:12px;font-size:13px;line-height:1.5;color:#14232b}
+.lo-steps .lo-drop-acts,.lo-cmd{margin-top:6px}
+.lo-cmd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lo-cmd span{min-width:88px;font-size:12px;color:#455b66}
+.lo-cmd code,.lo-more code{padding:4px 8px;border-radius:6px;background:#eef4f7;color:#14232b;font:12px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+.lo-more{font-size:12.5px;color:#233944}.lo-more summary{cursor:pointer;font-weight:600}.lo-more p{margin:6px 0;line-height:1.5}
+.lo-changes{display:grid;gap:6px;justify-items:start;padding:8px 10px;border-radius:8px;background:#f0f7fc;border:1px solid #bdd9ec;color:#143b55;font-size:12px}
+.lo-changes ul{list-style:none;margin:0;padding:0;display:grid;gap:3px;max-height:150px;overflow:auto;width:100%}
+.lo-changes small{color:#3f5b6b}
+.lo-badge.new{background:#e0f3e9;color:#0a573e}.lo-badge.gone{background:#fdeaea;color:#8c1d1d}
+.lo-why{display:block;color:#4f626b;font-size:11px}
+.lo-fact{margin:6px 0;padding:8px 10px;border-radius:8px;background:#f0f7fc;border:1px solid #bdd9ec;color:#143b55;font-size:12px;line-height:1.45}

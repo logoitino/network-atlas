@@ -101,9 +101,9 @@ with sync_playwright() as p:
 
     # Open Collector tab via ⌘K Universal Search -> verify script + sample campus JSON
     pg.get_by_role('button', name='Search', exact=False).click()
-    pg.get_by_role('dialog', name='Command palette').locator('input').fill('Atlas Collector')
+    pg.get_by_role('dialog', name='Command palette').locator('input').fill('Scan a Network')
     pg.wait_for_timeout(150)
-    pg.get_by_role('option', name='Live Ops: Download Read-Only Atlas Collector', exact=False).first.click()
+    pg.get_by_role('option', name='Live Ops: Scan a Network', exact=False).first.click()
     expect(dlg).to_be_visible()
     expect(dlg.locator('.lo-code-pre')).to_contain_text('--confirm-authorized')
 

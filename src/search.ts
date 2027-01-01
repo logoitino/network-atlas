@@ -257,7 +257,7 @@ export function globalLearningPaletteItems(H:GlobalPaletteHandlers){
   // Live Ops (Operations side — strictly separated from Learn!)
   ...(H.openLiveOps?[
    {id:'lo-discover',group:'Live Ops',label:'Live Ops: Discover & Map Real Network (CLI / Collector JSON)',hint:'Auvik-style auto-map',run:()=>H.openLiveOps!('cli')},
-   {id:'lo-collector',group:'Live Ops',label:'Live Ops: Download Read-Only Atlas Collector (SNMP / SSH)',hint:'atlas-collector.py',run:()=>H.openLiveOps!('collector')},
+   {id:'lo-collector',group:'Live Ops',label:'Live Ops: Scan a Network (home, lab or client)',hint:'read-only scanner',run:()=>H.openLiveOps!('collector')},
   ]:[]),
 
   // Learning hubs

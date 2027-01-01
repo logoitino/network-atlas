@@ -34,6 +34,7 @@ export type Cable={id:string;a:Endpoint;b:Endpoint;/** 'console' / 'power' only 
 /** Optional design metadata for company mock-ups and exports. */
 export type Project={company?:string;site?:string;author?:string;revision?:string;notes?:string;currency?:string;prices?:Record<string,number> /* modelKey/cable type → unit price, user-entered */};
 /** A network site in the world view: a house, office, building or data-center campus drawn as an enclosure. */
+import {parseScanMemory,type ScanMemory} from './import/scanFacts.ts';
 import {PLACE_IDS,ROOM_USES,STAGE_LIST,type PlaceId,type RoomUse,type StageId} from './places/types.ts';
 export type SiteKind='home'|'small-business'|'commercial'|'enterprise'|'branch'|'campus'|'datacenter'|'isp';
 export type SiteZoneKind='room'|'office'|'closet'|'idf'|'mdf'|'lobby'|'hall'|'row'|'cage'|'mmr'|'power'|'cooling'|'noc'|'yard'|'floor'|'elevator'|'stairs'|'riser'|'restroom';
@@ -49,7 +50,7 @@ export type BoardNote={id:string;x:number;y:number;text:string;view:'network'|'d
 /** Links of a guide step the learner took apart to connect by hand (v72). Kept on the board, so undo, reload and a different network all stay right. */
 export type HandLinks={guide:string;step:string;cables:Cable[];modules:{end:Endpoint;module:string;pn?:string}[];/** every link is back, by hand or not */done?:true;/** put back for the learner outside the guide: no credit */given?:true;/** the learner chose to leave them out */left?:true};
 /** v84: Live Ops (Auvik-style) discovered-network metadata — separates real-network operations from learning clutter in Network Builder. */
-export type LiveOpsMeta={siteName:string;source:string;collectedAt:string;readOnly:boolean;deviceCount:number;linkCount:number};
+export type LiveOpsMeta={/** v86: what the last range scan saw, for the next one to be compared with */scan?:ScanMemory;siteName:string;source:string;collectedAt:string;readOnly:boolean;deviceCount:number;linkCount:number};
 export type Board={version:1;/** v76: the place being built and how far it is (src/places). v78: handsOn persists Build-from-scratch mode across reload & Project Studio. */place?:{id:PlaceId;stage:StageId;handsOn?:boolean};/** v80: Live Multi-Brand Bootcamp Bench state (persists track & current module across reload & Project Studio). */bootcamp?:{trackId:'cisco-ccna'|'arista-ace-a'|'juniper-jncia'|'aruba-acsa';moduleIdx:number};/** v84: Live Ops discovered network state (persists across reload, undo & .atlas.json export). */liveOps?:LiveOpsMeta;/** v72 */handLinks?:HandLinks[];/** Faceplate revision of a live board (boardMigrate.ts): a board without it is an older save. */layoutRev?:number;devices:Device[];racks:Rack[];cables:Cable[];/** Map notes. */notes?:BoardNote[];/** Optional assessed activity (learn/activity.ts) — saved and exported with the board. */activity?:import('./learn/activity').Activity;/** Console cables and power cords (service plane; see service.ts). */serviceCables?:Cable[];project?:Project;sites?:Site[];/** Fibre loss design grade: TIA-568.3-D maxima, vendor standard grade, or vendor low-loss (default). */fiberGrade?:'tia-max'|'standard'|'low-loss';
  /** v39: Diagram view — positions the learner dragged (device id → x,y in diagram units); devices not listed are auto-placed */diagramLayout?:Record<string,{x:number;y:number}>;
  /** Plans workspace: construction drawing sheets and their markups (src/plans). */plans?:PlanBook;
@@ -278,6 +279,7 @@ function parseBoardRaw(raw:string):Board{
    deviceCount:typeof j.liveOps.deviceCount==='number'&&Number.isFinite(j.liveOps.deviceCount)?Math.max(0,Math.round(j.liveOps.deviceCount)):b.devices.length,
    linkCount:typeof j.liveOps.linkCount==='number'&&Number.isFinite(j.liveOps.linkCount)?Math.max(0,Math.round(j.liveOps.linkCount)):b.cables.length,
   };
+  const scan=parseScanMemory(j.liveOps.scan);if(scan)b.liveOps.scan=scan;
  }
  if(j.project&&typeof j.project==='object'&&!Array.isArray(j.project)){const pr:Project={};for(const k of ['company','site','author','revision','notes','currency'] as const){const v=j.project[k];if(typeof v==='string')pr[k]=v.slice(0,k==='notes'?4000:120);}if(j.project.prices&&typeof j.project.prices==='object'){const pc:Record<string,number>={};for(const [k,v] of Object.entries(j.project.prices).slice(0,500))if(typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<1e8)pc[k.slice(0,80)]=v;pr.prices=pc;}b.project=pr;}
 

@@ -13,6 +13,7 @@ import type {NetConfig} from '../net/types.ts';
 import {seatCabledOptics} from '../opticsSeat.ts';
 import {markSaved} from '../planner/index.ts';
 import {Kit} from '../planner/kit.ts';
+import {identify,mapName,parseSeen,type Draw,type ScanEntry,type Seen} from './scanFacts.ts';
 
 export type DiscoveredVendor='cisco'|'arista'|'juniper'|'aruba'|'fortinet'|'paloalto'|'ubiquiti'|'generic';
 export type DiscoveredRole='router'|'firewall'|'core-switch'|'switch'|'ap'|'server'|'workstation';
@@ -23,7 +24,8 @@ export type DiscoveredNeighbor={
  remotePort:string;
  remotePlatform?:string;
  remoteIp?:string;
- protocol:'lldp'|'cdp';
+ /** 'assumed': a range scan sees who is there, not how they are connected */
+ protocol:'lldp'|'cdp'|'assumed';
 };
 
 export type DiscoveredInterface={
@@ -60,6 +62,14 @@ export type DiscoveredDevice={
  droppedBlocks?:string[];
  /** true if any password/secret lines were stripped for privacy */
  credsStripped?:boolean;
+ /** v86 range scan: the facts seen, what it probably is, and what it is drawn as */
+ seen?:Seen;
+ what?:string;
+ maker?:string;
+ why?:string;
+ draw?:Draw;
+ /** the stand-in for the cables and Wi-Fi a range scan cannot see */
+ standIn?:boolean;
  /** true when device was only seen in another device's CDP/LLDP table (no own config pasted) */
  inferred?:boolean;
 };
@@ -87,7 +97,7 @@ export type DiscoveryResult={
  ok:boolean;
  error?:string;
  devices:DiscoveredDevice[];
- links:{a:string;pa:string;b:string;pb:string;protocol:'lldp'|'cdp'}[];
+ links:{a:string;pa:string;b:string;pb:string;protocol:DiscoveredNeighbor['protocol']}[];
  vlans:number[];
  subnets:string[];
  warnings:string[];
@@ -159,7 +169,8 @@ function inferRole(name:string,model:string|undefined,ownText:string,sviCount:nu
 
 /** Map a discovered vendor + model + role onto Network Atlas's real 177-model hardware catalog.
  *  Always match explicit hardware model strings FIRST before generic role fallbacks. */
-export function matchHardwareModel(d:Pick<DiscoveredDevice,'vendor'|'model'|'role'>):{kind:Kind;modelKey?:Device['modelKey'];reference?:Device['reference'];label:string;matched:boolean}{
+export function matchHardwareModel(d:Pick<DiscoveredDevice,'vendor'|'model'|'role'|'draw'>):{kind:Kind;modelKey?:Device['modelKey'];reference?:Device['reference'];label:string;matched:boolean}{
+ if(d.draw)return {...d.draw,matched:true};
  const m=(d.model??'').toLowerCase();
  if(d.role==='ap')return {kind:'ap',modelKey:'cw9166i',label:'Cisco Catalyst CW9166I AP',matched:true};
  if(d.role==='server')return {kind:'server',modelKey:'r660',label:'Dell PowerEdge R660 Server',matched:true};
@@ -689,8 +700,29 @@ function replayDeviceCli(board:Board,devId:string,lines:string[]):{board:Board;s
  return {board:b,skippedLines};
 }
 
+/** the range a scan covered */
+export type ScanInfo={range:string;gateway?:string;prefix:number;triedSnmp?:boolean};
+const STAND_IN='LAN-wiring-not-seen',STAND_IN_PORTS=44;
+
+/** A range scan knows who is there, not the cables. Every device without a known link hangs off a stand-in switch that says so,
+ *  and the router stands above it. Real links (LLDP / CDP from devices that could be read) stay as they are. */
+function addStandIns(devs:Map<string,DiscoveredDevice>,links:readonly {a:string;b:string}[]):DiscoveredNeighbor[][]{
+ const linked=new Set(links.flatMap(l=>[l.a,l.b])),all=[...devs.values()],loose=all.filter(d=>!linked.has(d.name)).sort((a,b)=>Number(Boolean(b.seen?.gateway))-Number(Boolean(a.seen?.gateway)));
+ if(!loose.length||all.length<2)return [];
+ // one member of each already connected group joins too, so the map is one network
+ const up=new Map<string,string>(),root=(x:string):string=>{const p=up.get(x);return p===undefined||p===x?x:root(p);};
+ for(const l of links){for(const x of [l.a,l.b])if(!up.has(x))up.set(x,x);up.set(root(l.a),root(l.b));}
+ const join=[...loose,...[...new Set([...linked].map(root))].map(r=>all.find(d=>root(d.name)===r&&(d.role==='core-switch'||d.role==='switch'||d.role==='router'))??devs.get(r)!)];
+ const out:DiscoveredNeighbor[][]=[];
+ for(let i=0;i<join.length;i+=STAND_IN_PORTS){const n=i/STAND_IN_PORTS,name=STAND_IN+(n?`-${n+1}`:'');
+  const nbs:DiscoveredNeighbor[]=join.slice(i,i+STAND_IN_PORTS).map((d,k)=>({localPort:`Gi1/0/${k+1}`,remoteDevice:d.name,remotePort:d.draw?.kind==='router'?'LAN':'NIC1',protocol:'assumed'}));
+  if(n)nbs.push({localPort:'Gi1/0/48',remoteDevice:STAND_IN,remotePort:`Gi1/0/${44+n}`,protocol:'assumed'});
+  devs.set(name,{name,vendor:'cisco',role:'core-switch',vlans:{},interfaces:[],routes:[],neighbors:nbs,standIn:true,what:'Stand-in',why:'a scan cannot see cables or Wi-Fi',explicitNoRouting:true,draw:{kind:'switch',modelKey:'c9300-48p',label:'a stand-in for the wiring'}});out.push(nbs);}
+ return out;
+}
+
 /** Convert parsed devices into a clean, deduplicated, tiered, simulatable Network Atlas `Board` tagged for Live Ops mode. */
-export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{siteName?:string;source?:string;collectedAt?:string}):DiscoveryResult{
+export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{siteName?:string;source?:string;collectedAt?:string;scan?:ScanInfo}):DiscoveryResult{
  if(!inputDevices.length){
   return fail('No recognized network devices found. Paste show cdp/lldp neighbors detail, show running-config, or an Atlas Collector JSON snapshot.');
  }
@@ -742,7 +774,8 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
 
  // Deduplicate bidirectional neighbor links
  const linkSet=new Set<string>();
- const links:{a:string;pa:string;b:string;pb:string;protocol:'lldp'|'cdp'}[]=[];
+ const links:{a:string;pa:string;b:string;pb:string;protocol:DiscoveredNeighbor['protocol']}[]=[];
+ const readLinks=()=>{
  for(const d of devMap.values()){
   for(const nb of d.neighbors){
    const bName=cleanName(nb.remoteDevice);
@@ -755,6 +788,10 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
    links.push({a:d.name,pa:nb.localPort,b:bName,pb:nb.remotePort,protocol:nb.protocol});
   }
  }
+ };
+
+ readLinks();
+ if(opts?.scan&&addStandIns(devMap,links).length)readLinks();
 
  // Tiered auto-layout
  const allDevs=[...devMap.values()];
@@ -769,6 +806,15 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   const startX=Math.max(160,Math.round(680-totalW/2));
   row.forEach((d,i)=>pos.set(d.name,{x:startX+i*spacing,y:tierY[ti]}));
  });
+
+ // a range scan: the router on top, the stand-in under it, everything else in rows below
+ if(opts?.scan){
+  const top=allDevs.filter(d=>!d.standIn&&tierOf(d.role)===0),mid=allDevs.filter(d=>d.standIn||tierOf(d.role)===1||d.role==='switch'&&!d.standIn),low=allDevs.filter(d=>!top.includes(d)&&!mid.includes(d)).sort((a,b)=>ipOrder(a.mgmtIp)-ipOrder(b.mgmtIp));
+  const cols=Math.max(3,Math.min(10,Math.ceil(Math.sqrt(low.length*2.4)))),wide=300,tall=230,row=(list:DiscoveredDevice[],y:number,w:number)=>list.forEach((d,i)=>pos.set(d.name,{x:Math.round(1200+(i-(list.length-1)/2)*w),y}));
+  row(top,100,560);row(mid,340,760);
+  for(let i=0;i<low.length;i+=cols)row(low.slice(i,i+cols),600+Math.floor(i/cols)*tall,wide);
+ }
+ const scanMask=opts?.scan?cidrToMask(opts.scan.prefix):M24;
 
  const k=new Kit();
  const idByName=new Map<string,string>();
@@ -792,13 +838,14 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   usedPorts.set(d.name,new Set());
 
   const dev=k.d(id);
+  if(opts?.scan){dev.x=xy.x;dev.y=xy.y;} // a long list of devices needs more room than a planned design
   const net:NetConfig=k.net(id);
   if(dev.kind==='workstation'||dev.kind==='server'||dev.kind==='ap'){
    const firstIp=d.mgmtIp??d.interfaces.find(x=>x.ip)?.ip;
    if(firstIp){
-    const gw=firstIp.split('.').slice(0,3).join('.')+'.1';
-    net.host={mode:'static',ip:firstIp,mask:M24,gateway:gw};
-    subnets.add(firstIp.split('.').slice(0,3).join('.')+'.0/24');
+    const gw=opts?.scan?.gateway||firstIp.split('.').slice(0,3).join('.')+'.1';
+    net.host={mode:'static',ip:firstIp,mask:scanMask,gateway:gw};
+    subnets.add(opts?.scan?.range??firstIp.split('.').slice(0,3).join('.')+'.0/24');
    }
   }else{
    for(const [vidStr,vname] of Object.entries(d.vlans)){
@@ -834,11 +881,17 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
    }
   }
  }
+ if(opts?.scan){
+  const read=allDevs.filter(d=>d.seen&&!d.what).length,quiet=allDevs.filter(d=>d.seen&&d.seen.how.length===1&&d.seen.how[0]==='arp').length;
+  warnings.unshift(`A scan sees who is there, not the cables or the Wi-Fi: the links through “${STAND_IN}” are drawn so you can work with the map, they were not seen.`);
+  if(opts.scan.triedSnmp)warnings.push(read?`${read} device(s) allowed SNMP and were read in full; the others were only seen.`:'No device allowed SNMP with that community, so all of them were only seen.');
+  if(quiet)warnings.push(`${quiet} device(s) were there but did not answer a ping. Phones do that while they sleep.`);
+ }
  if(anyCredsStripped)warnings.unshift('Credentials/passwords were stripped on import and are not stored in the board.');
 
  // TWO-PASS LINK PLACEMENT:
  // Pass 1 places ALL exact-matching links first so a guessed port can NEVER steal another link's real port!
- const appliedLinks:{a:string;pa:string;b:string;pb:string;protocol:'lldp'|'cdp'}[]=[];
+ const appliedLinks:{a:string;pa:string;b:string;pb:string;protocol:DiscoveredNeighbor['protocol']}[]=[];
  const deferred:typeof links=[];
 
  const wireOne=(lk:typeof links[number],allowFallback:boolean)=>{
@@ -856,12 +909,12 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   const hintB=devMap.get(lk.b)?.interfaces.find(x=>normPortKey(x.name)===normPortKey(lk.pb))?.transceiver;
   const prefs=cablePrefsForPorts(devA,pA,devB,pB,hintA,hintB);
   let wired:{pa:string;pz:string};
-  let fellBack=!exA||!exB;
+  let fellBack=lk.protocol!=='assumed'&&(!exA||!exB);
   try{
    wired=k.link(idA,idB,prefs,{pa:pA,pz:pB});
   }catch{
    if(!allowFallback){deferred.push(lk);return;}
-   fellBack=true;
+   fellBack=lk.protocol!=='assumed';
    try{wired=k.link(idA,idB,['om4-lc-lc','os2-lc-lc','cat6-ethernet','sfp28-dac']);}
    catch{warnings.push(`Link ${lk.a} ↔ ${lk.b}: no compatible free ports found.`);return;}
   }
@@ -950,8 +1003,9 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   source:(opts?.source?.trim()||'cli-capture').slice(0,60),
   collectedAt:opts?.collectedAt||new Date().toISOString().slice(0,19)+'Z',
   readOnly:true,
-  deviceCount:allDevs.length,
-  linkCount:appliedLinks.length,
+  deviceCount:allDevs.filter(d=>!d.standIn).length,
+  linkCount:appliedLinks.filter(l=>l.protocol!=='assumed').length,
+  ...(opts?.scan?{scan:{range:opts.scan.range,devices:allDevs.filter(d=>!d.standIn).map(scanEntry)}}:{}),
  };
  let validBoard:Board;
  try{
@@ -968,6 +1022,15 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   warnings,
   board:validBoard,
  };
+}
+
+const ipOrder=(ip?:string)=>(ip??'').split('.').reduce((a,o)=>a*256+(Number(o)||0),0);
+const scanEntry=(d:DiscoveredDevice):ScanEntry=>({name:d.name,ip:d.mgmtIp??'',what:d.what??(d.role==='core-switch'?'Switch':d.role[0].toUpperCase()+d.role.slice(1)),ports:d.seen?.ports??[],...(d.seen?.id?{id:d.seen.id}:{}),...(d.maker?{maker:d.maker}:{}),...(d.why?{why:d.why}:{}),...(d.what?{}:{read:true})});
+/** the range block of a scan file, or undefined when the file is an older collector snapshot */
+function readScanInfo(v:unknown):ScanInfo|undefined{
+ const o=v as {range?:unknown;gateway?:unknown;triedSnmp?:unknown}|null;if(!o||typeof o!=='object'||typeof o.range!=='string')return undefined;
+ const m=/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(o.range);if(!m||Number(m[2])>32)return undefined;
+ return {range:o.range,prefix:Number(m[2]),...(typeof o.gateway==='string'&&/^\d{1,3}(\.\d{1,3}){3}$/.test(o.gateway)?{gateway:o.gateway}:{}),...(o.triedSnmp===true?{triedSnmp:true}:{})};
 }
 
 /** Main entry point: auto-detects Collector JSON (`network-atlas-collector-v1`) OR multi-vendor CLI capture text.
@@ -997,12 +1060,16 @@ export function parseDiscoveryInput(raw:string,siteName?:string):DiscoveryResult
    if(!Array.isArray(snap.devices)){
     return fail('Invalid Collector JSON: "devices" must be an array.');
    }
+   const scan=readScanInfo(snap.scan),taken=new Set<string>();
    const devs:DiscoveredDevice[]=[];
    for(let i=0;i<snap.devices.length;i++){
     const d=snap.devices[i];
     if(!d||typeof d!=='object'||Array.isArray(d))return fail(`Invalid Collector JSON: devices[${i}] must be an object.`);
     const rec=d as Record<string,unknown>;
-    const name=cleanName(rec.name);
+    const seen=scan?parseSeen(rec.seen):undefined,ip=typeof rec.mgmtIp==='string'?rec.mgmtIp:'';
+    let name=seen&&typeof rec.name==='string'?mapName(rec.name)||ip:cleanName(rec.name);
+    if(seen&&taken.has(name.toLowerCase()))name=`${name}-${ip.split('.').pop()}`; // two phones may both be called iPhone
+    taken.add(name.toLowerCase());
     if(!name)return fail(`Invalid Collector JSON: devices[${i}] is missing a valid string "name".`);
     const vlans:Record<number,string>={};
     if(rec.vlans!==undefined){
@@ -1072,16 +1139,24 @@ export function parseDiscoveryInput(raw:string,siteName?:string):DiscoveryResult
     const vendor=inferVendorFromText(`${typeof rec.vendor==='string'?rec.vendor:''} ${model??''}`);
     const role=(typeof rec.role==='string'&&['router','firewall','core-switch','switch','ap','server','workstation'].includes(rec.role)
      ?rec.role as DiscoveredRole:inferRole(name,model,'',ifaces.filter(x=>/^vlan/i.test(x.name)&&x.ip).length));
+    if(seen&&!neighbors.length&&!ifaces.length){ // only seen, never read
+     const who=identify(typeof rec.name==='string'?rec.name:'',seen),gw=Boolean(seen.gateway);
+     devs.push({name,vendor:'generic',model:who.model,role:who.draw.kind==='router'?'router':who.draw.kind==='ap'?'ap':'workstation',mgmtIp:ip||undefined,vlans:{},
+      interfaces:gw&&ip&&scan?[{name:'LAN',ip,mask:cidrToMask(scan.prefix),mode:'routed'}]:[],routes:[],neighbors:[],seen,what:who.what,maker:who.maker,why:who.why,draw:who.draw});
+     continue;
+    }
     devs.push({
+     ...(seen?{seen}:{}),
      name,vendor,model,role,
      mgmtIp:typeof rec.mgmtIp==='string'?rec.mgmtIp:undefined,
      vlans,interfaces:ifaces,routes,ospf,neighbors,
     });
    }
    return buildDiscoveredBoard(devs,{
-    siteName:siteName||'Collector Snapshot',
+    siteName:siteName||(scan?`Scan of ${scan.range}`:'Collector Snapshot'),
     source:typeof snap.source==='string'?snap.source:'collector-json',
     collectedAt:typeof snap.collectedAt==='string'?snap.collectedAt:undefined,
+    ...(scan?{scan}:{}),
    });
   }
 

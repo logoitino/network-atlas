@@ -112,6 +112,7 @@ import {AskCoach} from './ui/AskCoach';
 import {BootcampLobby} from './ui/BootcampLobby.tsx';
 import {BootcampPanel} from './ui/BootcampPanel.tsx';
 import {LiveImportDialog} from './ui/LiveImportDialog.tsx';
+import {portWords} from './import/scanFacts.ts';
 import {bootcampJumpTo} from './bootcamp/engine.ts';
 import {bootcampTrack} from './bootcamp/tracks.ts';
 import type {BootcampTrackId} from './bootcamp/types.ts';
@@ -3472,6 +3473,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
       <option value="">— Not in a site —</option>{board.sites!.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
      {st&&zones.length>0&&<label><span>Room</span><select aria-label="Room" value={focusDevice.zone??''} onChange={e=>update(assignToSite(board,[focusDevice.id],st.id,e.target.value||undefined),`${focusDevice.name} → ${st.name}${e.target.value?` · ${zones.find(z=>z.id===e.target.value)?.name??''}`:''}.`)}><option value="">Any room</option>{zones.map(z=><option key={z.id} value={z.id}>{z.name}</option>)}</select></label>}
      {st&&<button type="button" className="ghost" title="Show this site in the 3D city" onClick={()=>onNavigate?.('world')}>Show in World</button>}</div>;})():null}
+   {(()=>{const e=board.liveOps?.scan?.devices.find(x=>x.name===focusDevice.name);return e?<div className="lo-fact" role="note" aria-label="From the scan"><b>From the scan: {e.what}</b>{e.maker?` · ${e.maker}`:''} · {e.ip}<br/>{e.read?'It allowed SNMP, so its settings were read.':`${e.why?`Why: ${e.why}. `:''}${e.ports.length?`Open ports: ${portWords(e.ports)}. `:''}It was only seen, not logged in to, so the hardware and settings below are a stand-in.`}</div>:board.liveOps?.scan&&/^LAN-wiring-not-seen/.test(focusDevice.name)?<div className="lo-fact" role="note" aria-label="From the scan"><b>Not a real device.</b> A scan cannot see cables or Wi-Fi, so this stands in for them.</div>:null;})()}
    {!board.liveOps&&<div className="insp-protip"><ProTip compact ctx={{where:'inspector',kind:focusDevice.kind,model:focusDevice.modelKey??'',topic:`${focusDevice.kind} ${focusDevice.name}`}}/></div>}
    {!cli&&!board.liveOps&&<ExamQuickCard board={board} device={focusDevice} onOpenExamCenter={()=>{onNavigate?onNavigate('exams'):(location.hash='exams');}}/>}
    {!board.liveOps&&<div className={`insp-why${whyAll?' all':''}`}><WhyChips level={level} items={focus?.kind==='port'?whyForPort(board,focusDevice.id,focus.port,level):whyForDevice(board,focusDevice,level)}/><button type="button" className="why-more" onClick={()=>setWhyAll(v=>!v)} aria-expanded={whyAll}>{whyAll?'Fewer':'More whys'}</button></div>}
@@ -3686,11 +3688,11 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
      <div className="lo-ops-left">
       <span className="lo-ops-pill">Live Ops</span>
       <strong>{board.liveOps.siteName}</strong>
-      <span className="lo-ops-meta">{board.devices.length} devices · {board.cables.length} links · Digital Twin</span>
+      <span className="lo-ops-meta">{board.liveOps.scan?`${board.liveOps.scan.devices.length} devices seen · ${board.liveOps.scan.range}`:`${board.devices.length} devices · ${board.cables.length} links · Digital Twin`}</span>
      </div>
      <div className="lo-ops-acts">
       <button type="button" className="lo-ops-btn" onClick={()=>setLiveImportTab('cli')}>Re-import</button>
-      <button type="button" className="lo-ops-btn" onClick={()=>setLiveImportTab('collector')}>Collector</button>
+      <button type="button" className="lo-ops-btn" onClick={()=>setLiveImportTab('collector')}>{board.liveOps.scan?'Scan again':'Scan a network'}</button>
       <button type="button" className="lo-ops-btn" onClick={()=>{const {liveOps:_,...rest}=board;update(rest,'Exited Live Ops mode (your mapped topology is kept).');}}>Exit Live Ops</button>
      </div>
     </div>}
@@ -4091,7 +4093,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
        {board.devices.length>0&&<span>{`This board has no racks yet: its ${board.devices.length} device${board.devices.length>1?'s wait':' waits'} on the staging bench — or load a data-center lab.`}</span>}</div>}
       {show2D&&board.devices.length===0&&view==='network'&&!careerOpen&&!typedHow&&!buildHow/* v37 UX-8 / v40: one first-run surface at a time — a lesson or guide owns the empty map */&&<div className="empty-workbench-html" aria-live="polite"><strong>Add your first device</strong><span className="ew-fine">Drag (or tap) gear from the tray · drag between port dots to cable · click anything to configure</span><span className="ew-touch">Tap a tile in the tray to add it · tap two ports to cable · tap anything to configure</span><span className="ew-actions"><button type="button" onClick={()=>loadLab('routing')}>Load a starter lab</button></span></div>}
       {/* v34: while a Config form is open the teaching card sits in the toast area over the map, never over the form */}
-      {teach&&focusCard&&inspTab==='config'&&<TeachingToast key={teach.n} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}
+      {teach&&!board.liveOps&&focusCard&&inspTab==='config'&&<TeachingToast key={teach.n} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}
       {/* v32: the carried cable draws on its own small layer above the map — moving it repaints only this layer, never the 10–30k-node map */}
       {show2D&&(pendingCable?.from&&cablePt||wireDrag||magSnap)&&<svg className="carry-layer" viewBox={`${cam2d.x} ${cam2d.y} ${vw} ${vh}`} aria-hidden="true">
        {magSnap&&<rect className="dnd-mag-ring" x={magSnap.cx-magSnap.w/2} y={magSnap.cy-magSnap.h/2} width={magSnap.w} height={magSnap.h} rx=".8"/>}
@@ -4216,7 +4218,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
     <Presence show={Boolean(howtoOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}<HowToLibrary onStart={(id,mode,vendor)=>startHowTo(id,mode,vendor)} onStartPlace={(id,handsOn)=>openPlace(id,handsOn)} onStartDc={mode=>startDcGuide(mode)} onClose={()=>setHowtoOpen(false)}/></div></Presence>
     <Presence show={Boolean(bootcampOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}<BootcampLobby activeBootcamp={board.bootcamp} onResume={()=>{setBootcampOpen(false);setBootcampUi('open');refitIfUnmoved();}} onStart={(trackId,modIdx)=>startBootcampTrack(trackId,modIdx)} onClose={()=>setBootcampOpen(false)}/></div></Presence>
-    {liveImportTab&&<LiveImportDialog initialTab={liveImportTab} initialSiteName={board.liveOps?.siteName} onClose={()=>setLiveImportTab(null)} onApply={(nextBoard,msg)=>{setLiveImportTab(null);setHowtoOpen(false);setBootcampOpen(false);setLearnHost(null);setHowto(null);setGuide(null);setExState(null);replace(nextBoard,msg);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();ensureNetView();setNet3d(false);setDiagramOn(false);window.setTimeout(()=>fitRef.current(),160);}}/>}
+    {liveImportTab&&<LiveImportDialog initialTab={liveImportTab} initialSiteName={board.liveOps?.siteName} previous={board.liveOps?.scan?{scan:board.liveOps.scan,at:board.liveOps.collectedAt}:undefined} onClose={()=>setLiveImportTab(null)} onApply={(nextBoard,msg)=>{setLiveImportTab(null);setHowtoOpen(false);setBootcampOpen(false);setLearnHost(null);setHowto(null);setGuide(null);setExState(null);replace(nextBoard,msg);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();ensureNetView();setNet3d(false);setDiagramOn(false);window.setTimeout(()=>fitRef.current(),160);}}/>}
     <Presence show={Boolean(learnHost&&!chassisOpen)}><div className={`path-host career-host learn-host-wrap${learnHost==='academy'||learnHost==='handbook'||learnHost==='drills'||learnHost==='coach'?' academy-host':''}${learnHost==='handbook'?' handbook-host':''} sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}
      {learnHost==='path'?<>{academyStrip}<LearnPath progress={progress as LearnProgress} onOpen={openLadderItem} onDrills={()=>setLearnHost('drills')} onCcna={()=>setLearnHost('coach','ccna')} onClose={()=>setLearnHost(null)}/></>
      :learnHost==='drills'?<DrillStudio key={drillEntry.run} initialDeck={drillEntry.deck} onClose={()=>setLearnHost(null)} onOpenLab={(lab:DrillLabLink)=>{if(lab.kind==='protolab'){setLearnHost('protolab',lab.ref);return;}if(lab.kind==='academy'){setLearnHost('academy');return;}openLadderItem({id:`${lab.kind}:${lab.ref}`,kind:lab.kind,ref:lab.ref,title:lab.label});}}/>
