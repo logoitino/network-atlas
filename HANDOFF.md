@@ -400,6 +400,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
+| Metamate (v84: Live Network Discovery & Auto-Map — Auvik-style Phase 1) | 2026-12-31 20:43 MT | `src/import/*`, `src/ui/LiveImportDialog.tsx`, `src/ui/live-import.css`, `src/Builder.tsx`, `src/search.ts`, `src/main.tsx`, `README.md`, `tests/live-discovery.test.ts`, `tests/live-discovery.py`, `tests/readable-text.py` | v84: Live Network Import & Auto-Map (multi-vendor CLI & Collector JSON parser -> auto-mapped simulatable board + downloadable read-only atlas-collector.py) |
 
 ## Where to continue
 
