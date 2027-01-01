@@ -406,7 +406,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (session f2b62fd5, v85: one home for every action) | 2026-12-31 23:37 MT | `src/ui/navOrder.ts`, `src/ui/actions.ts` (new), `src/ui/DeviceTray.tsx`, `src/ui/DialogShell.tsx`, `src/ui/studio/ProjectStudio.tsx`, `src/ui/studio/ConstructionLogistics.tsx`, `src/plans/PlansView.tsx`, `src/shared/*` (new), `tests/one-home.*` (new), `docs/UI-STRUCTURE.md` (new) | Merge repeated buttons and menu entries, shared helpers for repeated code, and a checker that fails on new repeats. **Waiting for v84 before touching `Builder.tsx`, `main.tsx`, `search.ts`, `README.md`:** the menu merge goes on top of it |
+| Metamate (session f2b62fd5, v85: one home for every action) | 2026-12-31 23:37 MT | `src/ui/navOrder.ts`, `src/ui/actions.ts` (new), `src/ui/DeviceTray.tsx`, `src/ui/DialogShell.tsx`, `src/ui/studio/ProjectStudio.tsx`, `src/ui/studio/ConstructionLogistics.tsx`, `src/plans/PlansView.tsx`, `src/shared/*` (new), `tests/one-home.*` (new), `docs/UI-STRUCTURE.md` (new), and now that v84 is out: `src/Builder.tsx`, `src/main.tsx`, `src/search.ts`, `README.md` | Merge repeated buttons and menu entries, shared helpers for repeated code, and a checker that fails on new repeats. |
 
 ## Where to continue
 
