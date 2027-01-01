@@ -1644,7 +1644,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   if(pass&&view==='network'){const k=Math.min(mapSize.w*fitTo.zoom/BASE_W,mapSize.h*fitTo.zoom/BASE_H),r=document.querySelector('main.builder .tool-rail')?.getBoundingClientRect(),o=diagram.current?.getBoundingClientRect(),
     edge=r&&o&&r.height>r.width&&r.left<o.left+60?r.right-o.left+8:0;if(edge&&(railGap||mapSize.w/2+(minX-fitTo.x-BASE_W/fitTo.zoom/2)*k<edge))railGap=Math.max(railGap,edge/k);}
   const left=minX-Math.max(railGap,show2D?60:30)-padL-padRail;
-  const minYf=minY-(phone?(maxY0-minY)*.22+24:dockShown?30:16)-(keep&&keep.size>1&&!phone?(maxY0-minY)*64/Math.max(200,mapSize.h-64)+24:0)-(board.liveOps?(maxY0-minY)*(phone?.36:.14)+(phone?84:38):0) /* v48 QA P2-2 + v84 Live Ops bar clearance (desktop & phone) */; // phone: the tool rail sits over the top strip · v46 QA P2-15: a framed group gets room for the selection bar above it
+  const minYf=minY-(phone?(maxY0-minY)*.22+24:dockShown?30:16)-(keep&&keep.size>1&&!phone?(maxY0-minY)*64/Math.max(200,mapSize.h-64)+24:0) /* v48 QA P2-2: room for the selection bar (≈64 px on screen) above the framed group's name plates */; // phone: the tool rail sits over the top strip · v46 QA P2-15: a framed group gets room for the selection bar above it
   // Keep gear clear of floating panels on the right and the legend/guide at the bottom.
   /* v48: a docked Mission Guide, PlacePanel or BootcampPanel (right dock > 720px; bottom sheet <= 720px) is measured so all framed gear stays 100% clear & clickable */
   const bcEl=document.querySelector<HTMLElement>('main.builder .bc-panel:not(.is-folded)');
@@ -3089,8 +3089,8 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    {label:'Save & recent projects…',shortcut:'Ctrl S',run:()=>setProjectsOpen(true)},
    {label:'Save to file (.atlas.json)',run:exportBoard},
    {label:'Open project file (.atlas.json / .json)…',shortcut:'Ctrl O',run:()=>fileRef.current?.click()},
-   {label:'Live Ops: Discover & Map Network…',run:()=>setLiveImportTab('cli')},'-',
-   {label:'Import',children:[{label:'Live Ops: Discover & Map Network (CLI / Collector JSON)…',run:()=>setLiveImportTab('cli')},{label:'Atlas project / layout (.atlas.json / .json)…',run:()=>fileRef.current?.click()},...interopItems('import')]},
+   {label:'Discover & map live network (Live Ops)…',run:()=>setLiveImportTab('cli')},'-',
+   {label:'Import',children:[{label:'Discover & map live network (CLI / Collector JSON)…',run:()=>setLiveImportTab('cli')},{label:'Atlas project / layout (.atlas.json / .json)…',run:()=>fileRef.current?.click()},...interopItems('import')]},
    {label:'Export',children:[{label:'Atlas project file (.atlas.json)',run:exportBoard},{label:'Project report (ZIP: CSV, configs, SVG)…',run:()=>setExportOpen(true)},
     ...(board.sites?.some(x=>x.kind==='datacenter')?[{label:'Data-center design package (ZIP)',run:()=>exportDesignPackage(false)},{label:'Data-center design package — open printable',run:()=>exportDesignPackage(true)}] as MenuItem[]:[]),...interopItems('export')]},
    '-',{label:'Load lab',children:labItems},{label:'Project details & export…',shortcut:'Ctrl E',run:()=>setExportOpen(true)},{label:'Report a bug / Feedback…',run:()=>setFeedbackOpen(true)},{label:'Settings…',run:()=>setSettingsOpen(true)},'-',{label:'Restore previous workspace',disabled:!undoBoard,run:undoDelete,title:'Brings back the workspace you had before the last load / clear / delete'}]},
@@ -3471,11 +3471,11 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
       <option value="">— Not in a site —</option>{board.sites!.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
      {st&&zones.length>0&&<label><span>Room</span><select aria-label="Room" value={focusDevice.zone??''} onChange={e=>update(assignToSite(board,[focusDevice.id],st.id,e.target.value||undefined),`${focusDevice.name} → ${st.name}${e.target.value?` · ${zones.find(z=>z.id===e.target.value)?.name??''}`:''}.`)}><option value="">Any room</option>{zones.map(z=><option key={z.id} value={z.id}>{z.name}</option>)}</select></label>}
      {st&&<button type="button" className="ghost" title="Show this site in the 3D city" onClick={()=>onNavigate?.('world')}>Show in World</button>}</div>;})():null}
-   <div className="insp-protip"><ProTip compact ctx={{where:'inspector',kind:focusDevice.kind,model:focusDevice.modelKey??'',topic:`${focusDevice.kind} ${focusDevice.name}`}}/></div>
-   {!cli&&<ExamQuickCard board={board} device={focusDevice} onOpenExamCenter={()=>{onNavigate?onNavigate('exams'):(location.hash='exams');}}/>}
-   {/* v41 QA: Why? chips sit on their own row under the tabs (in the tab bar they squeezed into a tall clipped column) */}<div className={`insp-why${whyAll?' all':''}`}><WhyChips level={level} items={focus?.kind==='port'?whyForPort(board,focusDevice.id,focus.port,level):whyForDevice(board,focusDevice,level)}/><button type="button" className="why-more" onClick={()=>setWhyAll(v=>!v)} aria-expanded={whyAll}>{whyAll?'Fewer':'More whys'}</button></div>
+   {!board.liveOps&&<div className="insp-protip"><ProTip compact ctx={{where:'inspector',kind:focusDevice.kind,model:focusDevice.modelKey??'',topic:`${focusDevice.kind} ${focusDevice.name}`}}/></div>}
+   {!cli&&!board.liveOps&&<ExamQuickCard board={board} device={focusDevice} onOpenExamCenter={()=>{onNavigate?onNavigate('exams'):(location.hash='exams');}}/>}
+   {!board.liveOps&&<div className={`insp-why${whyAll?' all':''}`}><WhyChips level={level} items={focus?.kind==='port'?whyForPort(board,focusDevice.id,focus.port,level):whyForDevice(board,focusDevice,level)}/><button type="button" className="why-more" onClick={()=>setWhyAll(v=>!v)} aria-expanded={whyAll}>{whyAll?'Fewer':'More whys'}</button></div>}
    {(()=>{let n=0;try{n=noNetCfg(focusDevice)||isHost(focusDevice)?0:unsavedCount(focusDevice);}catch{n=0;}return n>0?<div className="unsaved-bar" role="region" aria-label="Unsaved changes"><span>● {n} unsaved change{n===1?'':'s'} — lost if {focusDevice.name} reloads</span><button onClick={()=>setDiffFor(focusDevice.id)}>Review</button><button className="primary" onClick={()=>runCommands({device:focusDevice.id,lines:['end','write memory']})}>Save</button></div>:null;})()}
-   {(()=>{const tips=[<Fragment key="adv">{!(exState&&guideOpen)&&!buildGuide&&!swapJob&&!walk&&(()=>{const adv=allAdvice.filter(a=>a.target.device===focusDevice.id&&(focus.kind!=='port'||!a.target.port||a.target.port===focus.port)).sort((a,b)=>Number(focus.kind==='port'&&b.target.port===focus.port)-Number(focus.kind==='port'&&a.target.port===focus.port)||b.priority-a.priority);return adv.length?<NextStepCard board={board} advice={adv} level={level} dismissed={adviceDone} onDismiss={dismissAdvice}
+   {(()=>{const tips=[<Fragment key="adv">{!board.liveOps&&!(exState&&guideOpen)&&!buildGuide&&!swapJob&&!walk&&(()=>{const adv=allAdvice.filter(a=>a.target.device===focusDevice.id&&(focus.kind!=='port'||!a.target.port||a.target.port===focus.port)).sort((a,b)=>Number(focus.kind==='port'&&b.target.port===focus.port)-Number(focus.kind==='port'&&a.target.port===focus.port)||b.priority-a.priority);return adv.length?<NextStepCard board={board} advice={adv} level={level} dismissed={adviceDone} onDismiss={dismissAdvice}
      onApply={a=>{const msg=`${a.title}.${a.verify?` Check it: ${a.verify.command} on ${at(board,a.verify.device)?.name??''}.`:''}`;if(a.apply){update(a.apply(board),msg);return;}
       if((a as {hasApply?:boolean}).hasApply)engineJob(()=>engine.applyAdvice(a.id,{limit:80}),()=>latestBoard.current,2).then(r=>{if(r)update(r.value.board,msg);else note('The network changed — check the suggestion again.');});}}
      onCli={a=>{const c=a.cli?.[0];if(!c)return;if(isHost(at(board,c.device)!)){let bb=board;const outs:string[]=[];for(const l of c.lines){const r=hostCommand(bb,rt,c.device,l);bb=r.board;outs.push(r.output.split('\n')[0]);}update(bb,`${at(board,c.device)?.name}: ${c.lines.join('; ')} — ${outs.slice(-1)[0]??''}`);}else runCommands(c);}}
@@ -3680,6 +3680,18 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
       <button aria-controls="builder-workflow" aria-expanded={mountTools} title={mountTools?'Tuck Build workflow away (or click blank canvas space)':'Open optional form, rack, stacking & cable-inspection tools'} onClick={()=>{setTools(!tools);dismissHoverNow();}}>{mountTools?'Hide tools':'Show tools'}</button>
      </>}
     </div>
+    {board.liveOps&&!missionRef&&!howto&&!howtoOpen&&!bootcampOpen&&!learnHost&&!buildGuide&&!chassisOpen&&<div className="lo-ops-bar" role="region" aria-label="Live Ops status">
+     <div className="lo-ops-left">
+      <span className="lo-ops-pill">Live Ops</span>
+      <strong>{board.liveOps.siteName}</strong>
+      <span className="lo-ops-meta">{board.devices.length} devices · {board.cables.length} links · Digital Twin</span>
+     </div>
+     <div className="lo-ops-acts">
+      <button type="button" className="lo-ops-btn" onClick={()=>setLiveImportTab('cli')}>Re-import</button>
+      <button type="button" className="lo-ops-btn" onClick={()=>setLiveImportTab('collector')}>Collector</button>
+      <button type="button" className="lo-ops-btn" onClick={()=>{const {liveOps:_,...rest}=board;update(rest,'Exited Live Ops mode (your mapped topology is kept).');}}>Exit Live Ops</button>
+     </div>
+    </div>}
    </header>
 
    <section className="scene full-canvas" ref={canvasRef} aria-label="Build canvas" onPointerDownCapture={()=>{if(port3d)setPort3d(null);}} onContextMenu={e=>{if((e.target as Element).tagName==="CANVAS")e.preventDefault(); /* v50: the 3D views emit atlas:3d-context (right-drag pans, no menu) */}}>
@@ -4166,14 +4178,6 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
       runCheck={st=>{const i=Number(st.id.slice(1)),bs=buildGuide.steps[i];return bs&&isVerifyStep(bs)?runVerify(board,bs,i,rt):undefined;}}
       resetToken={buildGuide} onScore={sc=>{guideAssist.current={assistedSteps:sc.assistedSteps,totalSteps:sc.totalSteps,verified:sc.verified};}}/>}
     {(guideOpen&&exState||guideHidden||howto||buildGuide||Boolean(board.bootcamp&&bootcampUi!=='closed')||Boolean(board.liveOps))?null:guide /* v38 QA P1-8 + v84: suppress learning guide card in Live Ops mode */}
-    {board.liveOps&&!missionRef&&!howto&&!howtoOpen&&!bootcampOpen&&!learnHost&&!buildGuide&&!chassisOpen&&<div className="lo-ops-bar" role="region" aria-label="Live Ops status">
-     <span className="lo-ops-pill">Live Ops</span>
-     <strong>{board.liveOps.siteName}</strong>
-     <span className="lo-ops-meta">{board.devices.length} devices · {board.cables.length} links · Read-Only Twin</span>
-     <button type="button" className="lo-ops-btn" onClick={()=>setLiveImportTab('cli')}>Re-import</button>
-     <button type="button" className="lo-ops-btn" onClick={()=>setLiveImportTab('collector')}>Collector</button>
-     <button type="button" className="lo-ops-btn" onClick={()=>{const {liveOps:_,...rest}=board;update(rest,'Exited Live Ops mode (your mapped topology is kept).');}}>Exit Live Ops</button>
-    </div>}
     {guideOpen&&!exState?.fresh&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onApplyBoard={(nb,msg)=>update(nb,msg)} onTask={setExTask} onProgress={recordProgress} checkYourself={ex=>examItemsForExercise(ex).length} onCheckYourself={ex=>{requestExamFocus({topics:[],itemIds:examItemsForExercise(ex),label:`After the exercise: ${ex.title}`});onNavigate?.('exams');}} in3D={!show2D} onShow3D={tk=>{const again=!show2D&&exTask?.id===tk.id&&!exZoom;setExZoom(again);setExTask(tk);if(view==='network')setNet3d(true);else setThree(true);note(again?`3D close-up: ${tk.title} (click again to frame the whole device)`:`3D: ${tk.title} — click Focus in 3D again for a close-up`);}} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
     {trafficOpen&&!chassisOpen&&<TrafficPanel board={board} flows={flows} setFlows={setFlows} running={trafficOn} setRunning={on=>{setTrafficOn(on);note(on?'Traffic running: cables show load (green → red) and every port counter reflects it.':'Traffic stopped.');}} result={traffic} onClose={()=>setTrafficOpen(false)} onShowPath={c=>setHighlight(c)}/>}
     {inspectId&&at(board,inspectId)&&<InspectPanel board={board} device={at(board,inspectId)!} rt={rt} onClose={()=>setInspectId('')}/>}
@@ -4210,7 +4214,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
     <Presence show={Boolean(howtoOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}<HowToLibrary onStart={(id,mode,vendor)=>startHowTo(id,mode,vendor)} onStartPlace={(id,handsOn)=>openPlace(id,handsOn)} onStartDc={mode=>startDcGuide(mode)} onClose={()=>setHowtoOpen(false)}/></div></Presence>
     <Presence show={Boolean(bootcampOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}<BootcampLobby activeBootcamp={board.bootcamp} onResume={()=>{setBootcampOpen(false);setBootcampUi('open');refitIfUnmoved();}} onStart={(trackId,modIdx)=>startBootcampTrack(trackId,modIdx)} onClose={()=>setBootcampOpen(false)}/></div></Presence>
-    {liveImportTab&&<LiveImportDialog initialTab={liveImportTab} onClose={()=>setLiveImportTab(null)} onApply={(nextBoard,msg)=>{setLiveImportTab(null);setHowtoOpen(false);setBootcampOpen(false);setLearnHost(null);setHowto(null);setGuide(null);setExState(null);replace(nextBoard,msg);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();ensureNetView();setNet3d(false);setDiagramOn(false);window.setTimeout(()=>fitRef.current(),160);}}/>}
+    {liveImportTab&&<LiveImportDialog initialTab={liveImportTab} initialSiteName={board.liveOps?.siteName} onClose={()=>setLiveImportTab(null)} onApply={(nextBoard,msg)=>{setLiveImportTab(null);setHowtoOpen(false);setBootcampOpen(false);setLearnHost(null);setHowto(null);setGuide(null);setExState(null);replace(nextBoard,msg);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();ensureNetView();setNet3d(false);setDiagramOn(false);window.setTimeout(()=>fitRef.current(),160);}}/>}
     <Presence show={Boolean(learnHost&&!chassisOpen)}><div className={`path-host career-host learn-host-wrap${learnHost==='academy'||learnHost==='handbook'||learnHost==='drills'||learnHost==='coach'?' academy-host':''}${learnHost==='handbook'?' handbook-host':''} sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}
      {learnHost==='path'?<>{academyStrip}<LearnPath progress={progress as LearnProgress} onOpen={openLadderItem} onDrills={()=>setLearnHost('drills')} onCcna={()=>setLearnHost('coach','ccna')} onClose={()=>setLearnHost(null)}/></>
      :learnHost==='drills'?<DrillStudio key={drillEntry.run} initialDeck={drillEntry.deck} onClose={()=>setLearnHost(null)} onOpenLab={(lab:DrillLabLink)=>{if(lab.kind==='protolab'){setLearnHost('protolab',lab.ref);return;}if(lab.kind==='academy'){setLearnHost('academy');return;}openLadderItem({id:`${lab.kind}:${lab.ref}`,kind:lab.kind,ref:lab.ref,title:lab.label});}}/>

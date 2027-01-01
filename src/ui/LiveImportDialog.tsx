@@ -1,4 +1,4 @@
-import {useMemo,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board.ts';
 import {
  SAMPLE_COLLECTOR_JSON,
@@ -14,6 +14,7 @@ type Tab='cli'|'json'|'collector';
 
 type Props={
  initialTab?:Tab;
+ initialSiteName?:string;
  onApply:(board:Board,summary:string)=>void;
  onClose:()=>void;
 };
@@ -21,14 +22,22 @@ type Props={
 /** v84: Live Ops — Auvik-style Network Discovery & Auto-Map dialog.
  *  Cleanly separated from the Learn menus: turns real CLI captures or read-only Collector JSON
  *  into an auto-mapped, simulatable Network Builder digital twin in Operations mode. */
-export function LiveImportDialog({initialTab='cli',onApply,onClose}:Props){
+export function LiveImportDialog({initialTab='cli',initialSiteName,onApply,onClose}:Props){
  const [tab,setTab]=useState<Tab>(initialTab);
- const [siteName,setSiteName]=useState<string>('Branch Office — Live Ops');
+ const [siteName,setSiteName]=useState<string>(initialSiteName||'Branch Office — Live Ops');
  const [cliText,setCliText]=useState<string>('');
  const [jsonText,setJsonText]=useState<string>('');
  const [copied,setCopied]=useState<boolean>(false);
  const [fileNotice,setFileNotice]=useState<string>('');
  const fileInputRef=useRef<HTMLInputElement>(null);
+ const dialogRef=useRef<HTMLElement>(null);
+
+ useEffect(()=>{
+  dialogRef.current?.focus();
+  const onKey=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();onClose();}};
+  window.addEventListener('keydown',onKey);
+  return ()=>window.removeEventListener('keydown',onKey);
+ },[onClose]);
 
  const activeRaw=tab==='cli'?cliText:tab==='json'?jsonText:'';
  const result=useMemo(()=>activeRaw.trim()?parseDiscoveryInput(activeRaw,siteName):null,[activeRaw,siteName]);
@@ -68,7 +77,7 @@ export function LiveImportDialog({initialTab='cli',onApply,onClose}:Props){
  };
 
  return <div className="lo-scrim" role="presentation" onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
-  <section className="lo-dialog" role="dialog" aria-modal="true" aria-label="Live Ops: Discover & Map Network">
+  <section ref={dialogRef} tabIndex={-1} className="lo-dialog" role="dialog" aria-modal="true" aria-label="Live Ops: Discover & Map Network">
    <header className="lo-head">
     <div>
      <span className="lo-kicker">Live Ops · Digital Twin</span>
@@ -126,7 +135,7 @@ export function LiveImportDialog({initialTab='cli',onApply,onClose}:Props){
          <span className="lo-stat info">{result.vlans.length} VLANs</span>
          <span className="lo-stat info">{result.subnets.length} subnets</span>
         </div>
-        {result.warnings.length>0&&<div className="lo-warn">{result.warnings.slice(0,2).join(' · ')}</div>}
+        {result.warnings.length>0&&<div className="lo-warn">{result.warnings.slice(0,4).join(' · ')}</div>}
         <div className="lo-table-wrap">
          <table className="lo-table">
           <thead><tr><th>Device</th><th>Matched Hardware</th><th>Role</th><th>IP</th></tr></thead>

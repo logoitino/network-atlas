@@ -1,7 +1,7 @@
 /** v84: Standalone strictly READ-ONLY Python 3 Atlas Collector script (Auvik-style Phase 1).
  *  Runs on a laptop, jumpbox, or VM INSIDE a network you own/authorize—never inside the browser.
  *  Discovers devices & L2/L3 links via SNMPv2c (snmpwalk) and/or read-only SSH `show` commands,
- *  and exports a `network-atlas-collector-v1` JSON snapshot you drop into Network Atlas: File ▸ Import live network… */
+ *  and exports a `network-atlas-collector-v1` JSON snapshot you drop into Network Atlas: File ▸ Discover & map live network (Live Ops)… */
 
 export const COLLECTOR_FILENAME='atlas-collector.py';
 
@@ -10,24 +10,27 @@ export const ATLAS_COLLECTOR_SCRIPT=`#!/usr/bin/env python3
 
 Discovers devices, interfaces, VLANs, and LLDP/CDP links on a network YOU own or have
 explicit written authorization to inspect, and writes a JSON snapshot for:
-  Network Atlas -> File -> Import live network... -> Collector JSON
+  Network Atlas -> File -> Discover & map live network (Live Ops)... -> Collector JSON
 
 STRICTLY READ-ONLY:
   - Uses ONLY SNMP GET/WALK (sysName, sysDescr, ifDescr, LLDP-MIB, CISCO-CDP-MIB, IP-MIB)
     and/or read-only SSH 'show' commands. Never enters config mode; never modifies any device.
   - Requires --confirm-authorized on every run. Never run against unauthorized or Meta
     production networks without formal approval.
+  - Security tip: prefer --community-env ATLAS_SNMP_COMMUNITY over --community so the SNMP
+    community string does not appear in process listings (ps aux) on shared jumpboxes.
 
 Examples:
-  # 1) SNMPv2c discovery starting from seed switch(es) (requires net-snmp 'snmpwalk' on PATH):
-  python3 atlas-collector.py --confirm-authorized --mode snmp --seeds 192.168.10.1,192.168.10.2 \\
-      --community readonly --out discovered-network.atlas-collector.json
+  # 1) SNMPv2c discovery (requires net-snmp 'snmpwalk' on PATH):
+  ATLAS_SNMP_COMMUNITY=readonly python3 atlas-collector.py --confirm-authorized --mode snmp \\
+      --seeds 192.168.10.1,192.168.10.2 --community-env ATLAS_SNMP_COMMUNITY \\
+      --out discovered-network.atlas-collector.json
 
   # 2) Read-only SSH discovery (uses system 'ssh' client; runs only 'show' commands):
-  python3 atlas-collector.py --confirm-authorized --mode ssh --seeds 192.168.10.1 \\
+  python3 atlas-collector.py --confirm-authorized --mode ssh --seeds 192.168.10.1,192.168.10.2 \\
       --user admin --vendor cisco --out discovered-network.atlas-collector.json
 """
-import argparse, json, re, shutil, subprocess, sys
+import argparse, json, os, shutil, subprocess, sys
 from datetime import datetime, timezone
 
 SCHEMA = "network-atlas-collector-v1"
@@ -48,7 +51,7 @@ SSH_READ_ONLY_CMDS = {
     "cisco":   "terminal length 0\\nshow version\\nshow lldp neighbors detail\\nshow cdp neighbors detail\\nshow ip interface brief\\nshow vlan brief\\n",
     "arista":  "terminal length 0\\nshow version\\nshow lldp neighbors detail\\nshow ip interface brief\\nshow vlan\\n",
     "juniper": "show version | no-more\\nshow lldp neighbors | no-more\\nshow interfaces terse | no-more\\n",
-    "aruba":   "no page\\nshow version\\nshow lldp neighbor-info detail\\nshow ip interface brief\\nshow vlan\\n",
+    "aruba":   "no page\\nshow version\\nshow lldp neighbor-info\\nshow ip interface brief\\nshow vlan\\n",
 }
 
 def snmp_walk(host: str, community: str, oid: str, timeout: int = 3) -> list[tuple[str, str]]:
@@ -80,6 +83,13 @@ def infer_role(name: str, descr: str) -> str:
     if any(k in t for k in ("c8300", "isr", "asr", "mx204", "router", "edge", "wan", "isp")): return "router"
     return "switch"
 
+def short_host(raw: str) -> str:
+    s = raw.strip()
+    parts = s.split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        return s
+    return parts[0] if parts else s
+
 def collect_snmp(seeds: list[str], community: str) -> dict:
     if not shutil.which("snmpwalk"):
         sys.exit("Error: 'snmpwalk' (net-snmp) not found on PATH. Install net-snmp or use --mode ssh.")
@@ -90,12 +100,12 @@ def collect_snmp(seeds: list[str], community: str) -> dict:
         if not names and not descrs:
             print(f"[warn] no SNMP response from {host}", file=sys.stderr)
             continue
-        sys_name = (names[0][1] if names else host).split(".")[0]
+        sys_name = short_host(names[0][1] if names else host)
         sys_descr = descrs[0][1] if descrs else ""
         if_map = {oid.split(".")[-1]: val for oid, val in snmp_walk(host, community, OID_IF_DESCR)}
         loc_ports = {oid.split(".")[-1]: val for oid, val in snmp_walk(host, community, OID_LLDP_LOC_PORT)}
-        ips = {oid.rsplit(".", 4)[-4:]: val for oid, val in snmp_walk(host, community, OID_IP_ADDR)}
-        masks = {oid.rsplit(".", 4)[-4:]: val for oid, val in snmp_walk(host, community, OID_IP_MASK)}
+        ips = {tuple(oid.rsplit(".", 4)[-4:]): val for oid, val in snmp_walk(host, community, OID_IP_ADDR)}
+        masks = {tuple(oid.rsplit(".", 4)[-4:]): val for oid, val in snmp_walk(host, community, OID_IP_MASK)}
         ifaces = []
         for idx, name in list(if_map.items())[:48]:
             ifaces.append({"name": name, "status": "up"})
@@ -103,26 +113,26 @@ def collect_snmp(seeds: list[str], community: str) -> dict:
             if ip.startswith("127."): continue
             ifaces.append({"name": f"IP-{ip}", "ip": ip, "mask": masks.get(k, "255.255.255.0"), "status": "up"})
         lldp_sys = snmp_walk(host, community, OID_LLDP_REM_SYS)
-        lldp_prt = {oid.rsplit(".", 3)[-3:]: val for oid, val in snmp_walk(host, community, OID_LLDP_REM_PORT)}
+        lldp_prt = {tuple(oid.rsplit(".", 3)[-3:]): val for oid, val in snmp_walk(host, community, OID_LLDP_REM_PORT)}
         neighbors = []
         for oid, rem_sys in lldp_sys:
-            tail = oid.rsplit(".", 3)[-3:]
+            tail = tuple(oid.rsplit(".", 3)[-3:])
             loc_idx = tail[1] if len(tail) >= 2 else ""
             neighbors.append({
                 "localPort": loc_ports.get(loc_idx, if_map.get(loc_idx, f"Port{loc_idx}")),
-                "remoteDevice": rem_sys.split(".")[0],
+                "remoteDevice": short_host(rem_sys),
                 "remotePort": lldp_prt.get(tail, "Eth1"),
                 "protocol": "lldp",
             })
         cdp_dev = snmp_walk(host, community, OID_CDP_DEV_ID)
-        cdp_prt = {oid.rsplit(".", 2)[-2:]: val for oid, val in snmp_walk(host, community, OID_CDP_DEV_PORT)}
-        cdp_plt = {oid.rsplit(".", 2)[-2:]: val for oid, val in snmp_walk(host, community, OID_CDP_PLATFORM)}
+        cdp_prt = {tuple(oid.rsplit(".", 2)[-2:]): val for oid, val in snmp_walk(host, community, OID_CDP_DEV_PORT)}
+        cdp_plt = {tuple(oid.rsplit(".", 2)[-2:]): val for oid, val in snmp_walk(host, community, OID_CDP_PLATFORM)}
         for oid, rem_dev in cdp_dev:
-            tail = oid.rsplit(".", 2)[-2:]
+            tail = tuple(oid.rsplit(".", 2)[-2:])
             loc_idx = tail[0] if tail else ""
             neighbors.append({
                 "localPort": if_map.get(loc_idx, f"Port{loc_idx}"),
-                "remoteDevice": rem_dev.split(".")[0],
+                "remoteDevice": short_host(rem_dev),
                 "remotePort": cdp_prt.get(tail, "Eth1"),
                 "remotePlatform": cdp_plt.get(tail, ""),
                 "protocol": "cdp",
@@ -137,6 +147,8 @@ def collect_snmp(seeds: list[str], community: str) -> dict:
             "neighbors": neighbors,
         })
         print(f"[ok] {sys_name} ({host}): {len(neighbors)} neighbor(s)")
+    if not devices:
+        sys.exit("Error: no seed devices responded to SNMP. Check reachability and community string.")
     return {"schema": SCHEMA, "collectedAt": datetime.now(timezone.utc).isoformat(), "source": "snmpv2c", "devices": devices}
 
 def collect_ssh(seeds: list[str], user: str, vendor: str) -> dict:
@@ -147,7 +159,13 @@ def collect_ssh(seeds: list[str], user: str, vendor: str) -> dict:
     for host in seeds:
         print(f"[ssh] read-only show commands on {user}@{host} ({vendor})...", file=sys.stderr)
         res = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"{user}@{host}"], input=script, capture_output=True, text=True)
+        if res.returncode != 0 or not res.stdout.strip():
+            err = (res.stderr or "empty output").strip().splitlines()[0] if (res.stderr or "").strip() else "no output"
+            print(f"[error] SSH failed on {host} (rc={res.returncode}): {err}", file=sys.stderr)
+            continue
         chunks.append(f"# --- DEVICE: {host} ({vendor}) ---\\n{res.stdout}")
+    if not chunks:
+        sys.exit("Error: SSH collection failed on all seed hosts. No snapshot written.")
     return {"schema": SCHEMA, "collectedAt": datetime.now(timezone.utc).isoformat(), "source": "ssh-readonly", "rawCli": "\\n".join(chunks), "devices": []}
 
 def main() -> None:
@@ -155,7 +173,8 @@ def main() -> None:
     p.add_argument("--confirm-authorized", action="store_true", help="Required: confirm you have explicit authorization to inspect the target network")
     p.add_argument("--mode", choices=["snmp", "ssh"], default="snmp")
     p.add_argument("--seeds", required=True, help="Comma-separated seed IPs/hostnames inside your authorized network")
-    p.add_argument("--community", default="public", help="SNMPv2c read-only community string (for --mode snmp)")
+    p.add_argument("--community", default="", help="SNMPv2c read-only community string (note: visible in process list; prefer --community-env)")
+    p.add_argument("--community-env", default="", help="Environment variable holding the SNMPv2c community string (recommended)")
     p.add_argument("--user", default="admin", help="SSH username (for --mode ssh)")
     p.add_argument("--vendor", choices=["cisco", "arista", "juniper", "aruba"], default="cisco")
     p.add_argument("--out", default="discovered-network.atlas-collector.json", help="Output JSON snapshot path")
@@ -163,10 +182,16 @@ def main() -> None:
     if not args.confirm_authorized:
         sys.exit("Refused: pass --confirm-authorized to confirm you own or have permission to inspect these devices.")
     seeds = [s.strip() for s in args.seeds.split(",") if s.strip()]
-    snap = collect_snmp(seeds, args.community) if args.mode == "snmp" else collect_ssh(seeds, args.user, args.vendor)
+    if args.mode == "snmp":
+        comm = os.environ.get(args.community_env, "") if args.community_env else (args.community or "public")
+        if not comm:
+            sys.exit(f"Error: environment variable {args.community_env} is empty or unset.")
+        snap = collect_snmp(seeds, comm)
+    else:
+        snap = collect_ssh(seeds, args.user, args.vendor)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(snap, f, indent=2)
-    print(f"Wrote {args.out} — import it in Network Atlas via File -> Import live network...")
+    print(f"Wrote {args.out} — import it in Network Atlas via File -> Discover & map live network (Live Ops)...")
 
 if __name__ == "__main__":
     main()
