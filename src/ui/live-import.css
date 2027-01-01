@@ -54,8 +54,10 @@ main.builder .lo-btn:disabled{opacity:.5;cursor:not-allowed}
 .lo-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 20px 13px;border-top:1px solid #e3ecef;background:#f7fafb}
 .lo-foot-note{font-size:11.5px;color:#485f6a}
 
-/* Normal-flow distraction-free Live Ops strip inside Builder header (pushes .scene down cleanly — zero overlap with tool rail, device toolbar, Configure panel, or any device at any viewport size!) */
-.lo-ops-bar{width:100%;flex:0 0 100%;display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;padding:5px 14px;background:#eef6fc;border-top:1px solid #d4e3ed;color:#122938;font-size:12px;box-sizing:border-box}
+/* Normal-flow distraction-free Live Ops strip on its own full-width row inside Builder header (matches .lab-stage.workflow-stage .lab-hud-top.v31-hud — zero clipping & zero overlap at any viewport size!) */
+.lab-stage.workflow-stage .lab-hud-top.v31-hud.has-liveops{flex-wrap:wrap;height:auto;row-gap:0;padding:0}
+.lab-stage.workflow-stage .lab-hud-top.v31-hud.has-liveops > .workflow-view{padding-right:8px}
+.lo-ops-bar{width:100%;flex:0 0 100%;margin:0;display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;padding:5px 14px;background:#eef6fc;border-top:1px solid #d4e3ed;color:#122938;font-size:12px;box-sizing:border-box}
 .lo-ops-left,.lo-ops-acts{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .lo-ops-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;background:#0d517f;color:#fff;font-size:10.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase /* dark: keep */}
 .lo-ops-meta{color:#365060;font-size:11.5px}

@@ -3652,7 +3652,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   <div className={`lab-stage workflow-stage${dockShown&&dockMode==='docked'&&!chassisOpen?' dock-up':''}${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}${desk&&!chassisOpen?` ws-on ws-tray-${floorMode?'none':ws.tray.mode==='float'?'float':ws.tray.edge} ws-rail-${ws.rail.mode==='float'?'float':ws.rail.edge} ws-insp-${ws.inspector.maximized?'max':ws.inspector.mode==='float'?'float':ws.inspector.edge}${ws.inspector.collapsed?' ws-insp-collapsed':''}${trayOpen?'':' ws-tray-collapsed'}`:''}`} style={desk?{['--ws-tray' as string]:`${ws.tray.size}px`,['--ws-insp' as string]:`${ws.inspector.size}px`}:undefined}>
    {desk&&<div className="ws-layer" ref={wsLayer}><SnapOverlay/></div>}
    <input ref={fileRef} type="file" accept=".atlas.json,.json,application/json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void openFile(f);}}/>
-   <header className="lab-hud-top workflow-hud v31-hud">
+   <header className={`lab-hud-top workflow-hud v31-hud${board.liveOps?' has-liveops':''}`}>
     <MenuBar menus={menus.filter(m=>menuShown(ob.tier,m.label))}/>
     {!mountTools&&!chassisOpen&&!worldMode&&!floorMode&&!(view==='dc'&&dcFloor)&&<nav className="dock-stepper hud-stepper" aria-label="Workflow steps">{workflow.map(([k,l],i)=><button key={k} type="button" aria-current={tool===k?'step':undefined} title={`${l} — open Build tools at step ${i+1}`} onClick={()=>setStep(k as Step)}><b>{String(i+1).padStart(2,'0')}</b><span>{l}</span></button>)}</nav>}
     {statusBar}

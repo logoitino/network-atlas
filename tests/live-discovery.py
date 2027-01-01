@@ -72,6 +72,8 @@ with sync_playwright() as p:
     expect(bar).to_contain_text('6 devices · 5 links · Digital Twin')
     pg.wait_for_timeout(500)
     assert not pg.evaluate(BTN_OVERLAP_JS), 'Live Ops bar must never cover any button at 1440x900'
+    exit_box = bar.get_by_role('button', name='Exit Live Ops').bounding_box()
+    assert exit_box is not None and exit_box['x'] + exit_box['width'] <= 1440, f'Exit Live Ops clipped off right edge: {exit_box}'
     pg.screenshot(path=str(OUT / 'v84-liveops-map.png'))
 
     # Blocker 7 check: at 1280x720 with EDGE-R1 selected, AND at 768x1024, ZERO buttons covered by .lo-ops-bar!
