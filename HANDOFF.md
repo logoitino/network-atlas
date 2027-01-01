@@ -1,8 +1,15 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2027-01-01 by Metamate (v85 one home for every action is live: artifact version 65). One URL only: `https://artifacts.internalmeta.com/a/2224816004774405`; never create separate preview links._
+_Last updated: 2027-01-01 by Metamate (v86 network scanner is live: artifact version 66). One URL only: `https://artifacts.internalmeta.com/a/2224816004774405`; never create separate preview links._
 
-**LIVE NOW:** artifact version 65, SHA-256 `ccc71f98927a576a9e7a7ae73e166a5b349ada2488485eed0883374f3778e7c9` (v85 one home for every action, `4deb46a` on `main`; next `--if-match` base `2242931679629504`, always re-read). Checker GO on that exact commit; 2,810/2,810 unit and 114/114 browser on it, `tests/one-home.py` clean (142 entries and buttons pressed), readability in both looks. Served file re-downloaded, same SHA-256, `old-saves`, `browser`, `dark-mode`, `check` and `toolbox` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 66, SHA-256 `b1f988a43536e83f4e692e3b3075e4c8b44a03e8069a2b65d462d7ad7d5cb8a1` (v86 network scanner, `2394894` on `main`; next `--if-match` base `2243477322908273`, always re-read). Checker GO on that exact commit.
+
+**Jan 1 · v86: scan a network and map it — LIVE (artifact version 66, `2394894`) (Ian: "Yes build and scan my home network"):**
+- File ▸ Discover & map live network (Live Ops)… ▸ Scan a Network. See README v86. Code: `src/import/collectorScript.ts` (a `String.raw` copy of the exact script), `scanFacts.ts`, `ouiData.ts`. Tests: `tests/network-scan.test.ts`, `tests/network-scan.py`.
+- Proof: 2,836 unit tests and 115 browser suites; a few failed under machine load and pass alone. `bigworld` is at its time budget on a loaded machine in the live v85 too (checked side by side).
+- **The home scan has NOT been run.** No computer on Ian's home network was reachable from the session. Ian runs the script at home and sends back the `network-scan-…` file. Never scan any network from a session's own machine.
+- Never tried on: a real Mac, a real Windows PC (the PowerShell line), a real SNMP tool or device. Advise leaving SNMP off for the first run.
+- Small open items: a scan of 840+ devices with every kind of gear equally common is refused; some UniFi models over SNMP (UDR7, UCG-Ultra, USG-3P, US-8-60W, U6-Lite) are drawn as a Cisco switch and marked as stand-ins; EdgeSwitch is called a router.
 
 **Jan 1 · v85: one home for every action — LIVE (artifact version 65, `4deb46a`) (Ian: "add in a checker to clean up the repetitive buttons and functionality and merge where possible and structure everything properly"):**
 - **Rules:** `docs/UI-STRUCTURE.md` says where every button, menu entry and shared helper belongs. Read it before adding one.
@@ -425,7 +432,6 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (session f2b62fd5, v86: network scanner) | 2027-01-01 10:40 MT | `src/import/*`, `src/ui/LiveImportDialog.tsx`, `src/ui/live-import.css`, `src/board.ts` (liveOps fields only), `src/search.ts`, `src/Builder.tsx` (Live Ops lines only), `tests/live-discovery*`, `tests/network-scan*` (new), `README.md` | Ian: "Yes build and scan my home network". Range scan, follow neighbors, show what could not be read, compare with the last scan |
 
 ## Where to continue
 
