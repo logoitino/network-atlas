@@ -84,6 +84,8 @@ export type Link={/** cassette-path evaluation (polarity, reach, loss) when the 
 export type MlagInfo={peer:string;domain:string;formed:boolean;primary:boolean;dualPrimary:boolean;peerLinkPorts:Set<string>;mlagPorts:Set<string>};
 export type Chan={dev:string;id:number;protocol:'LACP'|'PAgP'|'none';members:{port:string;state:'P'|'I'|'s'|'D'|'H';why?:string}[];layer:'L2'|'L3';up:boolean;peer?:string};
 export type L3If={/** HSRP/VRRP virtual interface: its group, the real interface and the election key */fhrp?:{group:string;iface:string;key:string};/** PPP point-to-point peer address (Dialer / Virtual-Access) */pppPeer?:string;key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop'|'tun';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset';vip?:boolean;/** VRF the interface belongs to (management = OOB mgmt0) — absent: global table */vrf?:string};
+/** the MTU set on an interface or SVI, 1500 when none is */
+export const mtuOf=(x:L3If)=>{const v=/^Vlan(\d+)$/i.exec(x.name)?.[1];return (v?(x.dev.net?.svis?.[v] as {mtu?:number}|undefined)?.mtu:x.port?(x.dev.net?.ifaces?.[x.port] as {mtu?:number}|undefined)?.mtu:undefined)??1500;};
 export type StpState={role:StpPortRole['role'];state:StpPortRole['state'];cost:number;reason?:string};
 export type Adj={me:L3If;nbr:L3If;area:number;state:'FULL'|'2WAY';role:'DR'|'BDR'|'DROTHER'|'-';myRole:'DR'|'BDR'|'DROTHER'|'-';dr:string;bdr:string;priority:number};
 export type Vtep={peer:Device;vni:number;vlan:number;remoteVlan:number;src:string;dst:string;mtu:number};
@@ -1142,7 +1144,6 @@ function buildRouting(c:Ctx){
  const RD=c.b.devices.filter(d=>isRouterDev(d));const rkey=INCR&&!ISOLATED&&!c.b.devices.some(d=>d.net?.vpn||(d.net as {ospfVrfs?:unknown}|undefined)?.ospfVrfs)?routingKey(c,RD,hears,cpu):undefined;c.l3sig=rkey;const hit=rkey?ROUTE_MEMO.get(rkey):undefined;
  for(const d of (hit?[]:routers))c.rid.set(d.id,routerId(d,c.ifs.get(d.id)!));
  const prio=(i:L3If)=>i.dev.net?.ifaces?.[i.port??'']?.ospfPriority??1;
- const mtuOf=(x:L3If)=>{const v=/^Vlan(\d+)$/i.exec(x.name)?.[1];return (v?(x.dev.net?.svis?.[v] as {mtu?:number}|undefined)?.mtu:x.port?(x.dev.net?.ifaces?.[x.port] as {mtu?:number}|undefined)?.mtu:undefined)??1500;};
  /* RFC 2328 10.5: a Hello is ignored when its Hello or dead interval, or its stub-area flag, differs (v80: the CLI took these settings, the engine did not) */
  const compatible=(i:L3If,me:{i:L3If;area:number},k:string)=>{const o=oif.get(k);return !!o&&ospfTimers(o.i)===ospfTimers(i)&&areaKind(o.i.dev,o.area)===areaKind(i.dev,me.area)&&o.i.dev!==i.dev&&mtuOf(o.i)===mtuOf(i)&&!isPassive(o.i.dev,o.i)&&o.area===me.area&&o.i.mask===i.mask&&sameNet(o.i.ip!,i.ip!,i.mask!)&&!!hears.get(k)?.has(i.key);};
  for(const d of (hit?[]:routers)){

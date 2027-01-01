@@ -32,6 +32,7 @@
 ## Merged in v85
 
 - **Check my setup** and **Health check** are two tabs of one panel: *What works* and *Health*. The Assistant keeps capacity, suggestions, planning and skills.
+- **Exam Center** is in Learn ▾ only at the first-day level, which tucks its tab away.
 - **Project Studio** and **Floor Plans** share one switch (`src/ui/studio/StudioSwitch.tsx`), in the same place on both.
 - **Materials** has one row of estimate exports. Moving between project steps is the step list and the footer.
 
@@ -56,6 +57,7 @@ Any other repeat needs a line with its reason in the check's own list.
 
 | Check | When | What fails |
 |---|---|---|
-| `tests/one-home.test.ts` | every `npm test` (1 second) | the same action or words twice in the menus, a study entry outside Learn ▾, a helper written twice, unused code, more repeated CSS than the recorded number |
-| `tests/one-home.py` | every browser run (2 to 4 minutes) | two entries or buttons that *do* the same when pressed, two buttons with the same name in one screen's frame |
+| `tests/one-home.test.ts` | every `npm test` (1 second) | the same action or words twice in the menus, a study entry outside Learn ▾, a helper written twice (even with its names changed), unused code, more repeated CSS than the recorded number |
+| `tests/one-home.py` | every browser run (about 8 minutes) | two entries or buttons that *do* the same when pressed, submenus included; two buttons with the same name in one screen's frame; two buttons of one page that save the same file or go to the same place |
+| the same run, second half | | anything merged out of reach: at each of the three levels, on a desktop and a phone, the build tools, the health check, the lessons, the exams and the floor plans must open |
 | `node scripts/oneHome.mjs` | by hand | lists what the first check sees, including the CSS still to merge |

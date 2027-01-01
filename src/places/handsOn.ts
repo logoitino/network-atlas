@@ -8,6 +8,8 @@ import {physicalPortForSlot} from '../physicalPorts.ts';
 import type {PlaceId,StageId} from './types.ts';
 import {place} from './specs.ts';
 import {STAGE_IDS,fullPlace,stageBoard} from './build.ts';
+/** the order a place is set up in: its edge, its core, then its server room */
+export const setupRank=(d:Device)=>d.name==='EDGE-1'?0:d.name==='EDGE-2'?1:d.name==='CORE-1'?2:d.name==='CORE-2'?3:d.name==='DC-EDGE'?4:d.name==='DC-FW'?5:d.name==='DC-SW'?6:10;
 
 export type TaskCheck={label:string;ok:boolean};
 export type PlaceTask={
@@ -262,8 +264,7 @@ export function placeStageTasks(id:PlaceId,stage:StageId,board:Board):PlaceTask[
   return JSON.stringify(pd.net)!==JSON.stringify(td.net)||JSON.stringify(pd.portProfiles)!==JSON.stringify(td.portProfiles);
  };
  const devs=target.devices.filter(changed);
- const rank=(d:Device)=>d.name==='EDGE-1'?0:d.name==='EDGE-2'?1:d.name==='CORE-1'?2:d.name==='CORE-2'?3:d.name==='DC-EDGE'?4:d.name==='DC-FW'?5:d.name==='DC-SW'?6:10;
- devs.sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name,undefined,{numeric:true}));
+ devs.sort((a,b)=>setupRank(a)-setupRank(b)||a.name.localeCompare(b.name,undefined,{numeric:true}));
 
  const firstDeptSw=target.devices.find(d=>d.kind==='switch'&&d.name.startsWith('SW-')&&isLearnerInfra(d));
  const edge1=byId(target,full.edge[0]),core1=byId(target,full.cores[0]);

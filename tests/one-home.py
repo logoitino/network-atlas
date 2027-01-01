@@ -1,7 +1,9 @@
 """v85: every action has one home (docs/UI-STRUCTURE.md). Presses every entry of the menu bar, Learn ▾ and the top bar, and every
 button of the map's own frame, on a working board, and compares what each one did. Two that did the same thing fail, and so do two
-buttons with the same name in the frame of one screen. ATLAS_HTML tests another build; ATLAS_JOBS sets how many browsers run."""
-import collections, importlib.util, json, os, pathlib, sys
+buttons with the same name in the frame of one screen, and two buttons of one page that save the same file or go to the same place.
+Then the other half: nothing may be merged out of reach. At every level, on a desktop and on a phone, the build tools, the health
+check, the lessons, the exams and the floor plans must open. ATLAS_HTML tests another build; ATLAS_JOBS sets how many browsers run."""
+import collections, importlib.util, json, os, pathlib, re, sys
 from concurrent.futures import ProcessPoolExecutor
 from playwright.sync_api import sync_playwright
 H = pathlib.Path(__file__).resolve().parent
@@ -9,12 +11,17 @@ spec = importlib.util.spec_from_file_location('readable', H / 'readable-text.py'
 
 # A repeat that is meant to be there needs its reason here.
 SAME_ACTION = [
+    ({'File ▸ Export ▸ Packet Tracer file (.pkt) (turn on in Settings)', 'File ▸ Settings…'}, 'the file type is off until you turn it on there; the entry says so'),
+    ({'View ▸ Build tools', 'View ▸ Workspace ▸ Float configure', 'View ▸ Workspace ▸ Maximize configure'}, 'moving the panel opens it first, so you see it move'),
+    ({'Labs ▸ Activities ▸ Open activity…', 'Labs ▸ Activities ▸ Create / import activity (author)…'}, 'the author view adds Create and Export'),
     ({'File ▸ New project… (Project Studio)', 'Project Studio'}, 'one starts a new project, the other goes back to the one you have'),
     ({'File ▸ Save & recent projects…', 'Projects'}, 'people look for Save in the File menu'),
     ({'Playback', 'Simulation'}, 'switching to Simulation opens its controls; the tab only shows them'),
     ({'Labs ▸ Guide me through a difficult setup…', 'Search'}, 'the same search box, opened on the guided setups'),
 ]
 SAME_NAME = {}
+SUBMENUS = ('Colour cables by', '3D cables', 'Workspace', 'CLI', 'Test & tools', 'Activities', 'Learning level', 'Export', 'Import from another program')   # the other lists (gear, cables, labs, places) are the catalog itself
+PAGES = ('studio/plan', 'studio/design', 'studio/materials', 'studio/build', 'studio/handover', 'plans', 'exams', 'arcade', 'optics', 'visuals', 'exercises')
 SKIP = ('New workspace', 'Save to file', 'Open project file', 'Restore previous', 'Undo', 'Redo', 'Delete', 'Back', 'Forward', 'Discover')   # change or replace the board, or open a file window
 LOOK = """()=>{const vis=e=>{const q=e.getBoundingClientRect();return q.width>2&&q.height>2&&getComputedStyle(e).visibility==='visible'};
  const panels=[...document.querySelectorAll('[role=dialog],[role=region],[role=alertdialog],main[aria-label],section[aria-label],aside[aria-label]')].filter(vis);
@@ -51,13 +58,77 @@ def job(a):
             if i != part: start()
             e = loc().nth(i); name = e.evaluate(NAME) if kind == 'frame' else e.locator('.mi-label').inner_text() if kind == 'menu' else e.inner_text()
             full = name if kind == 'frame' else ('Learn ▾' if kind == 'learn' else where) + ' ▸ ' + name
-            if name.startswith(SKIP) or e.is_disabled() or e.get_attribute('aria-haspopup'): continue
+            if name.startswith(SKIP) or e.is_disabled(): continue
+            if e.get_attribute('aria-haspopup'):
+                if kind != 'menu' or not name.startswith(SUBMENUS): continue
+                e.click(); pg.wait_for_timeout(200); k = pg.locator('.menu-list').last.locator(':scope > li > button').count()
+                for j in range(k):
+                    if j: start(); loc().nth(i).click(); pg.wait_for_timeout(200)
+                    x = pg.locator('.menu-list').last.locator(':scope > li > button').nth(j); sub = x.locator('.mi-label').inner_text()
+                    if x.is_disabled() or x.get_attribute('aria-checked') == 'true' or sub.startswith(SKIP): continue
+                    s0 = pg.evaluate(LOOK); got = []; pg.on('download', lambda f: got.append(f.suggested_filename)); x.click(); pg.wait_for_timeout(700)
+                    out.append((kind, f'{full} ▸ {sub}', ' | '.join(['save ' + f for f in got] + [d for d in [did(s0, pg.evaluate(LOOK))] if d])))
+                continue
             s0 = pg.evaluate(LOOK)
             try: e.click(timeout=3000)
             except Exception: continue   # covered by another panel
             pg.wait_for_timeout(700); d = did(s0, pg.evaluate(LOOK)); out.append((kind, full, d))
         b.close()
     return out
+
+def page(a):
+    """one page: two of its buttons that save the same file, or lead to the same place (its step list and its Back / Next row may)"""
+    where, store = a; by = collections.defaultdict(set)
+    with sync_playwright() as p:
+        b = R.launch(p); c = R.Crawl(b, 'desktop', 1440, 900); q = '#root button:not(nav.workspaces *):not(.menu-bar *):not(.v31-hud *):not(.bd-tabs *):not(.st-nav *):not(.st-steps *):not(header.pl-tools *):visible'
+        pg = c.fresh(where, store); pg.wait_for_timeout(500); n = min(pg.locator(q).count(), 60)
+        for i in range(n):
+            e = pg.locator(q).nth(i)
+            try: name = e.evaluate(NAME)
+            except Exception: break
+            if not re.search(r'export|download|save|open|back|→|←|▸|plans?$|studio|builder|build|go to|center', name, re.I) or e.is_disabled(): continue
+            got = []; pg.on('download', lambda f: got.append(f.suggested_filename)); h = pg.evaluate('location.hash')
+            try: e.click(timeout=2500)
+            except Exception: continue
+            pg.wait_for_timeout(900); h2 = pg.evaluate('location.hash')
+            for f in got: by['saves ' + f].add(name)
+            if h2 != h and not re.search(r'^(Practice|Open|Start) ', name) and h2 != '#network': by['goes to ' + h2].add(name)   # the map opens on a different lesson or lab each time
+            pg = c.fresh(where, store); pg.wait_for_timeout(300)
+        b.close()
+    return [f'{where}: ' + ', '.join(f'“{x}”' for x in sorted(l)) + ' ' + d for d, l in by.items() if len(l) > 1]
+
+def reach(a):
+    """what every learner must be able to open, whatever their level and screen"""
+    tag, size, tier, store = a; bad = []; store = json.dumps({**json.loads(store), 'atlas.onboarding.v1': json.dumps({'tier': tier, 'experience': {'basic': 'new', 'more': 'some', 'all': 'engineer'}[tier]})})
+    with sync_playwright() as p:
+        b = R.launch(p); c = R.Crawl(b, tag, *size); at = f'{tag}, level {tier}'
+        def check(what, f):
+            try: f()
+            except Exception as e: bad.append(f'{at}: {what} cannot be opened ({str(e).splitlines()[0][:90]})')
+        def tools():
+            pg = c.fresh('network', store); pg.locator('.tools-open:visible, .hud-stepper button:visible, .v31-hud button:visible:text-is("Show tools")').first.click(timeout=4000); pg.get_by_role('complementary', name='Build workflow').wait_for(timeout=4000)
+            hide = pg.get_by_role('button', name='Hide tools', exact=True)
+            if tag == 'desktop' and hide.count(): hide.click(); pg.wait_for_timeout(400); assert pg.evaluate("()=>document.activeElement!==document.body"), 'the focus is lost when the tools close'
+        def health(screen, view=None):
+            def go():
+                pg = c.fresh(screen, store); pg.wait_for_timeout(300)
+                if view: pg.get_by_label('Workspace view', exact=True).select_option(view); pg.wait_for_timeout(700)
+                pg.evaluate("()=>document.activeElement?.blur()"); pg.keyboard.press('Alt+k'); h = pg.locator('.check-panel .health-head'); h.wait_for(timeout=4000); q = h.bounding_box(); assert q and q['height'] > 30 and q['y'] + q['height'] <= size[1], f'not in view: {q}'
+            return go
+        def learn(words, sel):
+            def go(): pg = c.fresh('network', store); pg.get_by_role('button', name='Learn ▾', exact=True).click(timeout=4000); pg.locator('.learn-pop button').filter(has_text=re.compile('^' + words)).first.click(timeout=4000); pg.locator(sel).first.wait_for(timeout=5000)
+            return go
+        def exams():
+            pg = c.fresh('network', store); t = pg.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Exam Center', exact=True)
+            if t.count() and t.is_visible(): t.click()
+            elif pg.get_by_label('Workspace', exact=True).is_visible(): pg.get_by_label('Workspace', exact=True).select_option('exams')
+            else: learn('Certification Exam Center', '[aria-label="Certification Exam Center"]')(); return
+            pg.get_by_label('Certification Exam Center').first.wait_for(timeout=5000)
+        def plans(): pg = c.fresh('studio/plan', store); pg.get_by_role('group', name='Studio workspace').get_by_role('button', name='Floor Plans').click(timeout=4000); pg.locator('.plans').wait_for(timeout=6000)
+        check('the build tools', tools); check('the lessons', learn('Learning path', '[aria-label="Learning path"]')); check('the exams', exams); check('the floor plans from Project Studio', plans)
+        for s, v in (('network', None), ('network', '3d'), ('datacenter', None), ('datacenter', 'floor'), ('world', None)): check(f'the health check in {s}{" " + v if v else ""}', health(s, v))
+        b.close()
+    return bad
 
 def names(a):
     screen, store = a
@@ -76,6 +147,8 @@ if __name__ == '__main__':
     jobs = [('menu', t, k, 3, store) for t in tops for k in range(3)] + [('learn', '', k, 4, store) for k in range(4)] + [('frame', '', k, 6, store) for k in range(6)]
     with ProcessPoolExecutor(int(os.environ.get('ATLAS_JOBS', 6))) as ex:
         res = [x for o in ex.map(job, jobs) for x in o]; bad = [x for o in ex.map(names, [(s, store) for s in ('network', 'datacenter', 'world', 'plans')]) for x in o]
+        bad += [x for o in ex.map(page, [(s, store) for s in PAGES]) for x in o]
+        bad += [x for o in ex.map(reach, [(t, z, l, store) for t, z in (('desktop', (1440, 900)), ('phone', (390, 844))) for l in ('basic', 'more', 'all')]) for x in o]
     assert len(res) > 80, f'only {len(res)} entries were pressed'
     for group in (('menu', 'learn'), ('frame',), ('menu', 'learn', 'nav')):   # a menu entry may repeat a tool button (the menu bar lists every tool, for the keyboard), never a top-bar button
         by = collections.defaultdict(list)
@@ -86,4 +159,4 @@ if __name__ == '__main__':
             l = sorted(set(l))
             if len(l) > 1 and not any(set(l) <= s for s, _ in SAME_ACTION): bad.append('same result: ' + ', '.join(f'“{x}”' for x in l) + f'  ({d[:110]})')
     bad = list(dict.fromkeys(bad))
-    print('\n'.join(bad)); print(f'{len(res)} entries and buttons pressed: ' + ('each action has one home' if not bad else f'{len(bad)} repeats')); sys.exit(bool(bad))
+    print('\n'.join(bad)); print(f'{len(res)} entries and buttons pressed: ' + ('each action has one home, and every level and screen reaches it' if not bad else f'{len(bad)} problems')); sys.exit(bool(bad))

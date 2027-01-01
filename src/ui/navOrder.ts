@@ -64,6 +64,8 @@ export const LEARN_SECTIONS:readonly LearnMenuSection[]=[
   ],
  },
 ];
+/** The first-day level tucks the Exam Center tab away: Learn ▾ holds it until the tab is there. */
+export const LEARN_EXAMS:LearnMenuItem={id:'exams',label:'Certification Exam Center (CCNA, CCNP & Arista)',kind:'page',page:'exams'};
 
 export type TuckedPanel=
  |{kind:'workflow';label:string;step:string}

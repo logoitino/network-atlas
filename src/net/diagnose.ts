@@ -14,7 +14,7 @@ import {linkDetail} from '../hardware.ts';
 import type {GuideTarget} from '../learn/howto.ts';
 import {protocolFaults,protocolAreas,areaLabel,type ProtoArea} from './diagnose45.ts';
 import {nacBoard} from './doctor.ts';
-import {lookupRoute,fhrpProtoOf,fhrpVipMismatches,fhrpSplits,buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,ospfArea,isPassive,wifiAssociations,ifName,shortIf,BCAST,Rec,voiceOf,type Ctx,type L3If} from './topology.ts';
+import {mtuOf,lookupRoute,fhrpProtoOf,fhrpVipMismatches,fhrpSplits,buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,ospfArea,isPassive,wifiAssociations,ifName,shortIf,BCAST,Rec,voiceOf,type Ctx,type L3If} from './topology.ts';
 import {portProfile} from '../switching.ts';
 import {createNetRuntime,isInternetNode} from './engine.ts';
 import {isIp,sameNet,netOf,maskLen,ip2n,n2ip} from './ip.ts';
@@ -228,7 +228,6 @@ function fhrpVipFaults(x:Ctx2,filter:(m:ReturnType<typeof fhrpVipMismatches>[num
 // ------------------------------------------------------------------ routing / OSPF
 /** OSPF neighbors that should form on a device's segments but do not, with the cause */
 export function ospfIssues(c:Ctx,d:Device):{me:L3If;peer:L3If;cause:string;fix?:Fault['fix'];title:string}[]{const out:ReturnType<typeof ospfIssues>=[];if(!d.net?.ospf)return out;
- const mtuOf=(i:L3If)=>{const v=/^Vlan(\d+)$/i.exec(i.name)?.[1];return (v?(i.dev.net?.svis?.[v] as {mtu?:number}|undefined)?.mtu:i.port?(i.dev.net?.ifaces?.[i.port] as {mtu?:number}|undefined)?.mtu:undefined)??1500;};
  for(const i of c.ifs.get(d.id)??[]){if(!i.ip||!i.mask||!i.up||i.vip||i.kind==='loop')continue;const aMe=ospfArea(d,i);
   const heard=l2From(c,i).got.filter(o=>o.dev.id!==d.id&&isRouterDev(o.dev)&&o.ip&&!o.vip&&sameNet(o.ip,i.ip!,i.mask!));
   for(const o of heard){const has=(c.adj.get(d.id)??[]).some(a=>a.me.key===i.key&&a.nbr.key===o.key);if(has)continue;const aO=o.dev.net?.ospf?ospfArea(o.dev,o):undefined;

@@ -6,6 +6,7 @@
    - SiteZone.x/y/w/h are RELATIVE to the site's top-left corner (so moving a site moves its rooms).
    - Device.x/y stay network-map coordinates; importAsSite keeps every imported site in its own map region. */
 import {MAX_X,MAX_Y,MIN_X,MIN_Y,SITE_KINDS,at,key,ports as portsOf,type Board,type Cable,type CableType,type Device,type Rack,type Site,type SiteKind,type SiteZone,type SiteZoneKind} from '../board.ts';
+import {onesIn as maskLen} from '../shared/num.ts';
 import {deviceRole,type Role} from '../roles.ts';
 import {plugCable} from '../liveGuide.ts';
 import type {NetConfig} from '../net/types.ts';
@@ -542,7 +543,7 @@ export function siteSummary(board:Board,site:Site):SiteSummary{
  const inner=board.cables.filter(c=>ids.has(c.a.device)&&ids.has(c.b.device)).length,wan=board.cables.filter(c=>ids.has(c.a.device)!==ids.has(c.b.device)).length;
  return {devices:ds.length,racks:racksIn(board,site.id).length,cables:inner,wanLinks:wan,byRole,byZone,subnets:[...subnets].sort(),vlans:[...vlans].filter(v=>v>0).sort((a,z)=>a-z),unzoned:ds.filter(d=>!d.zone).length,gateways:[...new Set(gateways)]};
 }
-const maskLen=(m:string)=>m.split('.').reduce((s,o)=>s+(Number(o)>>>0).toString(2).replace(/0/g,'').length,0);
+
 
 /** Cables whose two ends are in different sites (WAN / ISP / fibre between buildings). */
 export function interSiteCables(board:Board):{cable:Cable;from:string;to:string}[]{

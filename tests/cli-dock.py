@@ -99,7 +99,7 @@ with sync_playwright() as p:
     pg.mouse.move(*pt); pg.mouse.down(); pg.wait_for_timeout(260); pg.mouse.move(pt[0] + 60, pt[1] + 20, steps=8); pg.mouse.up(); settle(pg, 900)
     assert mode(pg) == 'minimized', 'moving a device does not open its CLI'
     pg.get_by_role('button', name='Simulation', exact=True).last.click(); settle(pg, 700); body(pg, 'access-1'); settle(pg, 700)
-    assert pg.locator(f'{DOCK} [role=tab][aria-selected=true]').inner_text().startswith('Simulation'), 'the playback stays'
+    assert pg.locator(f'{DOCK} [role=tab][aria-selected=true]').inner_text().startswith('Playback'), 'the playback stays'
     pg.get_by_role('button', name='Realtime', exact=True).last.click(); settle(pg, 700); assert mode(pg) == 'minimized', 'Realtime puts the bar back'
     L.menu('View', 'CLI', 'Open the CLI when I click a device'); pg.wait_for_timeout(300); body(pg, 'access-2'); settle(pg, 900); assert mode(pg) == 'minimized', 'switched off'
     L.menu('View', 'CLI', 'Open the CLI when I click a device'); pg.wait_for_timeout(300); body(pg, 'access-1'); settle(pg, 900); assert mode(pg) == 'docked'

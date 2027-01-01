@@ -5,6 +5,7 @@
    real-life `--More--` paging (`Space`/`PageDown` page, `Enter`/`ArrowDown` 1 line, `q`/`Esc`/`Ctrl+C` quit),
    a 5000-line log with windowed rendering, and per-flavor quick commands. */
 import {flushSync} from 'react-dom';
+import {lcp} from '../shared/text.ts';
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import type {Board,Device} from '../board.ts';
 import {completions,autocompleteCli,completeLine,completeFlavorOf,type CliSession,type Completion} from '../manage.ts';
@@ -52,7 +53,7 @@ export function splitPaste(current:string,text:string):{lines:string[];rest:stri
 /** Tab completion state: the base line the cycle started from, the candidates and where the cycle is. */
 export type TabState={base:string;cands:Completion[];idx:number;t:number;listed:boolean}|null;
 const lastTok=(s:string)=>/\s$/.test(s)||!s?'':s.match(/\S+$/)![0];
-const lcp=(xs:string[])=>{if(!xs.length)return '';let p=xs[0];for(const x of xs)while(!x.toLowerCase().startsWith(p.toLowerCase()))p=p.slice(0,-1);return p;};
+
 /** One Tab press. Replaces only the token under the cursor; a repeated Tab cycles; a quick second Tab also lists candidates. */
 export function tabStep(d:Device,s:CliSession,cmd:string,board:Board|undefined,st:TabState):{cmd:string;list?:string[];state:TabState}{
  const now=Date.now();

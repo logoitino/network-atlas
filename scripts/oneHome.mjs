@@ -28,14 +28,18 @@ export function repeatedEntries(entries,allow=[]){
  return out;
 }
 const sources=()=>globSync('src/**/*.{ts,tsx}').map(f=>f.replace(/\\/g,'/')).sort();
-/** a helper with the same parameters and body in more than one file (short ones are left alone) */
-export function repeatedHelpers(files=sources().map(f=>[f,read(f)]),min=60){
+/** a helper with the same body in more than one file, whatever its own names are. Inside another function or component, only long
+ *  ones (`inner` characters) count: short closures look alike everywhere */
+export function repeatedHelpers(files=sources().map(f=>[f,read(f)]),min=60,inner=140){
  const by=new Map();
- for(const [f,t] of files){const sf=parse(f,t);const add=(name,fn)=>{if(!fn.body)return;const ids=fn.parameters.map(p=>p.name.getText(sf));let b=squeeze(fn.body.getText(sf));
-   if(b.length<min)return;ids.forEach((id,i)=>{if(/^\w+$/.test(id))b=b.replace(new RegExp(`(?<![\\w.])${id}(?![\\w:])`,'g'),'§'+i);});
-   const k=ids.length+'|'+b;if(!by.has(k))by.set(k,[]);by.get(k).push(`${f}:${name}`);};
-  for(const s of sf.statements){if(ts.isFunctionDeclaration(s)&&s.name)add(s.name.text,s);if(ts.isVariableStatement(s))for(const d of s.declarationList.declarations)if(d.initializer&&(ts.isArrowFunction(d.initializer)||ts.isFunctionExpression(d.initializer)))add(d.name.getText(sf),d.initializer);}}
- return [...by.values()].filter(v=>new Set(v.map(x=>x.split(':')[0])).size>1).map(v=>v.join(' = '));
+ for(const [f,t] of files){const sf=parse(f,t);
+  const add=(name,fn,least)=>{if(!fn.body||squeeze(fn.body.getText(sf)).length<least)return;const mine=new Map();const own=n=>{if(ts.isIdentifier(n)){if(!mine.has(n.text))mine.set(n.text,'§'+mine.size);}else if(n.elements)n.elements.forEach(e=>e.name&&own(e.name));};
+   const seek=n=>{if(ts.isParameter(n)||ts.isVariableDeclaration(n))own(n.name);ts.forEachChild(n,seek);};fn.parameters.forEach(seek);seek(fn.body);
+   let k='';const write=n=>{if(ts.isTypeNode(n))return;if(!n.getChildCount(sf)){const x=n.getText(sf);k+=ts.isIdentifier(n)&&!(ts.isPropertyAccessExpression(n.parent)&&n.parent.name===n)&&!(ts.isPropertyAssignment(n.parent)&&n.parent.name===n)?mine.get(x)??x:x;k+=' ';return;}n.getChildren(sf).forEach(write);};write(fn.body);
+   k=fn.parameters.length+'|'+k;if(!by.has(k))by.set(k,[]);by.get(k).push(`${f}:${name}`);};
+  const walk=(n,top)=>{const least=top?min:inner;if(ts.isFunctionDeclaration(n)&&n.name)add(n.name.text,n,least);if(ts.isVariableDeclaration(n)&&n.initializer&&(ts.isArrowFunction(n.initializer)||ts.isFunctionExpression(n.initializer)))add(n.name.getText(sf),n.initializer,least);
+   ts.forEachChild(n,c=>walk(c,top&&(ts.isSourceFile(n)||ts.isVariableStatement(n)||ts.isVariableDeclarationList(n))));};walk(sf,true);}
+ return [...by.values()].filter(v=>new Set(v.map(x=>x.split(':')[0])).size>1).map(v=>[...new Set(v)].join(' = '));
 }
 /** a top-level function or value that nothing in the app, its tests or its scripts mentions */
 export function unusedCode(){

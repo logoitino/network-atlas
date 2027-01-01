@@ -33,11 +33,12 @@ test('left/right docked tray uses a 2-column grid so stage and Simulation bottom
 
 /* HANDOFF 6b: the ⌘K palette showed bare-letter hints (C, 0, P, G, T, L, O, K) while the key handler only acts on ⌥/Alt + the key, so
    the hint taught a key that does nothing. Palette hints for shortcuts use altKey(), as the menus do; only "?" is a bare key. */
+/* v85: G (the exercise panel) is in the tool rail and the shortcuts list; Search has one Guided exercises line, the catalog */
 test('⌘K palette shortcut hints show the ⌥/Alt form the key handler needs',()=>{
  const src=readFileSync(new URL('../src/Builder.tsx',import.meta.url),'utf8');
  const i=src.indexOf('const paletteItems:PaletteItem[]=');assert.ok(i>=0);const pal=src.slice(i,src.indexOf('\n ];',i)>0?src.indexOf('\n ];',i):i+20000);
  const bare=[...pal.matchAll(/hint:'([A-Z0-9])'/g)].map(m=>m[1]);assert.deepEqual(bare,[],`bare-letter hints: ${bare.join(', ')}`);
- for(const k of ['C','0','P','G','T','L','O','K'])assert.match(pal,new RegExp(`hint:altKey\\('${k}'\\)`),`palette shows ${k} as ⌥${k}`);
+ for(const k of ['C','0','P','T','L','O','K'])assert.match(pal,new RegExp(`hint:altKey\\('${k}'\\)`),`palette shows ${k} as ⌥${k}`);
 });
 
 test('phone World return pill clears the top tool-rail, 3D subbar, and ViewCube without overlap',()=>{

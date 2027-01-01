@@ -12,3 +12,5 @@ export const maskOfLen=(len:number)=>[0,1,2,3].map(i=>{const bits=Math.max(0,Mat
 export const wildOf=(m:string)=>m.split('.').map(x=>255-Number(x)).join('.');
 /** a cable length as people read it: 850 m, 1.25 km */
 export const fmtMetres=(m:number)=>m>=1000?`${(m/1000).toFixed(2)} km`:`${m.toFixed(m<10?1:0)} m`;
+/** dotted mask -> prefix length, counting the ones */
+export const onesIn=(m:string)=>m.split('.').reduce((a,o)=>a+(Number(o)>>>0).toString(2).replace(/0/g,'').length,0);

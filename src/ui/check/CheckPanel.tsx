@@ -18,7 +18,8 @@ export function CheckPanel({board,rt,level,host,compact,onClose,runToken,tab='se
  const lv=level==='intermediate'?'expert':level; // learn's explanations come in two depths
  /* v41 QA: on a phone the panel is a bottom sheet that opens in "peek" — the score and the first cause — and expands on tap */
  const phone=typeof window!=='undefined'&&window.matchMedia?.('(max-width: 600px)').matches&&!compact;
- const [peek,setPeek]=useState(phone);
+ const [peek,setPeek]=useState(phone&&tab!=='health');
+ useEffect(()=>{if(tab==='health')setPeek(false);},[tab,runToken]); /* asked for the health: show it, not the folded strip */
  const [walk,setWalk]=useState<FixWalk|null>(null),[open,setOpen]=useState<number|undefined>(undefined),[builder,setBuilder]=useState(false),[need,setNeed]=useState<false|'recheck'|'restart'>(false);
  /* v45 QA P1-3/P1-4: the first cause is the protocol fault that explains the rest, never an unused OOB cable (rank.ts) — and, once the
     engine's root causes are in (computed when the browser is idle), its order */

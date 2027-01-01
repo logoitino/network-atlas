@@ -1,6 +1,7 @@
 /* Teaching moments: turn a board change into a short, beginner-friendly card (what happened, why it matters,
    OSI layer, one concept and something to try next). Pure: compares two boards, touches no runtime. */
 import {CABLE_TYPES,type Board,type Cable,type Device} from '../board.ts';
+import {onesIn as maskLen} from '../shared/num.ts';
 import {portDisplayName} from '../portNames.ts';
 import type {NetConfig} from '../net/types.ts';
 import {psuFeeds,isPdu,pduFeed,servicePort} from '../service.ts';
@@ -40,7 +41,7 @@ function serviceCard(b:Board,c:Cable,added:boolean):TeachingCard|null{
  if(c.media==='console'){const isTerm=(d:Device)=>d.modelKey==='opengear-cm8148'||d.modelKey==='zpe-nodegrid-t48r'||d.kind==='workstation';const dev=[a,z].find(d=>d.kind==='switch'||d.kind==='router'||d.kind==='firewall')??[a,z].find(d=>!isTerm(d))??z;return card({title:added?`Console cable to ${dev.name}`:`Console cable removed from ${dev.name}`,what:added?`${a.name} ${c.a.port} ↔ ${z.name} ${c.b.port}.`:'Out-of-band access to this device is gone.',why:'The console port reaches the CLI even with no network configuration (9600 8N1).',layer:1,tryNext:added?'Open the console':undefined,topics:['interfaces']});}
  return null;
 }
-const maskLen=(m:string)=>m.split('.').reduce((a,o)=>a+(Number(o)>>>0).toString(2).replace(/0/g,'').length,0);
+
 const shortIf=(p:string)=>p.replace(/TenGigabitEthernet(?=\d)/g,'Te').replace(/TwentyFiveGigE(?=\d)/g,'Twe').replace(/HundredGigE(?=\d)/g,'Hu').replace(/FortyGigabitEthernet(?=\d)/g,'Fo').replace(/GigabitEthernet(?=\d)/g,'Gi');
 const LAYER_RANK:Record<Layer,number>={3:0,4:1,2:2,7:3,1:4};
 /** One short phrase for a card inside a combined summary ("address 10.0.10.1/24", "enabled", "access VLAN 10"). */

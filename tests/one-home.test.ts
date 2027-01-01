@@ -27,4 +27,6 @@ test('v85: the checker sees a repeat when there is one',()=>{
  const r=repeatedEntries(menuEntries(src));assert.equal(r.length,3,r.join('\n'));assert.match(r.join('\n'),/same action: “File ▸ Load lab” and “Labs ▸ Load lab”/);assert.match(r.join('\n'),/same words: “File ▸ Export…” and “Labs ▸ Export — again”/);
  const body="{const q=s.split('.').map(Number);return q.reduce((a,b)=>a*256+b,0)+q.length*1000;}";
  assert.equal(repeatedHelpers([['a.ts',`const f=(s:string)=>${body};`],['b.ts',`export function g(t:string)${body.replaceAll('s.split','t.split')}`]]).length,1,'the same helper under another name');
+ const long=(x:string,l:string)=>`{const ${x}=${l}.filter(d=>d.kind==='switch'&&d.power).map(d=>({id:d.id,name:d.name.toLowerCase().trim()}));return ${x}.sort((a,b)=>a.name.localeCompare(b.name)).slice(0,20);}`;
+ assert.equal(repeatedHelpers([['a.ts',`const f=(devs:any[])=>${long('out','devs')};`],['b.ts',`export function Panel(){const pick=(all:any[])=>${long('rows','all')};return pick;}`]]).length,1,'with its inner names changed, inside another function');
 });

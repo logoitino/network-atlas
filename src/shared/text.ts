@@ -8,3 +8,5 @@ export const slugOr=(s:string,empty:string)=>s.toLowerCase().replace(/[^a-z0-9]+
 export const h32=(s:string)=>{let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;};
 /** the same, stepping by whole characters. Saved boards hold passwords hashed this way (cli/common.ts secret9): never swap it for h32, an emoji in a password would stop matching */
 export const h32chars=(s:string)=>{let h=2166136261;for(const ch of s){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0;}return h>>>0;};
+/** the longest start all of them share, whatever the case: what Tab can fill in */
+export const lcp=(xs:string[])=>{if(!xs.length)return '';let p=xs[0];for(const x of xs)while(!x.toLowerCase().startsWith(p.toLowerCase()))p=p.slice(0,-1);return p;};

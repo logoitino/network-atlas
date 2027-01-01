@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board,Device} from '../board.ts';
 import {place} from '../places/specs.ts';
 import {STAGE_IDS,advance,deviceId,fullPlace,stageBoard,stagesOf} from '../places/build.ts';
-import {applyPlaceTask,placeStageTasks,stageUnconfigured} from '../places/handsOn.ts';
+import {setupRank,applyPlaceTask,placeStageTasks,stageUnconfigured} from '../places/handsOn.ts';
 import {ask,type Answer} from '../places/ask.ts';
 import {roomVlans,vlanReach} from '../places/rooms.ts';
 import {tour} from '../world/tour.ts';
@@ -74,8 +74,7 @@ export function PlacePanel({board,in3D,folded,initialHandsOn=false,onFold,onBoar
   const taskBy=new Map(tasks.map(t=>[t.deviceId,t]));
   const liveIds=new Set(board.devices.map(d=>d.id));
   const list=refBoard.devices.filter(d=>d.name!=='ISP'&&(d.kind==='router'||d.kind==='switch'||d.kind==='firewall'));
-  const rank=(d:Device)=>d.name==='EDGE-1'?0:d.name==='EDGE-2'?1:d.name==='CORE-1'?2:d.name==='CORE-2'?3:d.name==='DC-EDGE'?4:d.name==='DC-FW'?5:d.name==='DC-SW'?6:10;
-  return [...list].sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name,undefined,{numeric:true})).map(td=>{
+  return [...list].sort((a,b)=>setupRank(a)-setupRank(b)||a.name.localeCompare(b.name,undefined,{numeric:true})).map(td=>{
    const t=taskBy.get(td.id);
    return {id:td.id,name:td.name,role:td.kind,device:td,placed:liveIds.has(td.id),done:t?.done,cloneFrom:t?.cloneFromId&&t.cloneFromName&&liveIds.has(t.cloneFromId)?{id:t.cloneFromId,name:t.cloneFromName}:undefined};
   });

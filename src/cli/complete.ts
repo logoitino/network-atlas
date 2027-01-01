@@ -4,6 +4,7 @@
    match is unique), so a full-phrase insert can never duplicate words ("show show version"). Also quickCommands(flavor):
    vendor-correct starter commands for the UX quick buttons. */
 import {make,type Device} from '../board.ts';
+import {lcp} from '../shared/text.ts';
 import {flavorOf,type Flavor} from './common.ts';
 import {unifiRole} from './unifi.ts';
 import {completions} from './assist.ts';
@@ -58,7 +59,7 @@ const TREES:Partial<Record<string,Tree>>={
 /** a representative device per flavour (completion works without a board) */
 const SAMPLE:Record<string,string>={ios:'c9300-48p',iosxr:'asr9902',nxos:'nexus-93180yc-fx3',eos:'arista-720xp-48zc2',junos:'ex4400-48p',aruba:'cx6300m-48p',fortios:'fortigate-100f',panos:'pa-3220',sonic:'wedge400',ciena:'ciena-8112',f5:'f5-r2800',ise:'cisco-sns-3615',netcloud:'cradlepoint-e3000',routeros:'mikrotik-ccr2004-16g-2s',nodegrid:'zpe-nodegrid-t48r',nvue:'sn5600',host:'r760'};
 const sampleDev=(f:string):Device=>({...make(f==='host'?'server':f==='fortios'||f==='panos'?'firewall':'switch',0),modelKey:SAMPLE[f]??SAMPLE.ios} as Device);
-const lcp=(a:string[])=>{if(!a.length)return '';let p=a[0];for(const x of a)while(!x.toLowerCase().startsWith(p.toLowerCase()))p=p.slice(0,-1);return p;};
+
 const split=(line:string)=>{const m=line.match(/^(.*?)(\S*)$/)!;return {lead:m[1],word:m[2]};};
 
 /** Tab completion. `d` (optional) gives device-specific words (interface names, VLANs); `mode` is the CLI mode. */

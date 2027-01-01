@@ -140,9 +140,9 @@ with sync_playwright() as p:
     # F guard) Simulation mode: loading a lab keeps the Simulation dock
     ctx, pg, L = fresh(); pg.get_by_role('button', name='Simulation', exact=True).last.click(); pg.wait_for_timeout(500)
     sel = f'{DOCK} [role=tab][aria-selected=true]'
-    assert pg.locator(sel).inner_text().startswith('Simulation')
+    assert pg.locator(sel).inner_text().startswith('Playback')
     L.load('Campus core / access'); pg.wait_for_timeout(600)
-    assert pg.locator(DOCK).count() == 1 and pg.locator(sel).inner_text().startswith('Simulation'), 'F: the Simulation dock stays'
+    assert pg.locator(DOCK).count() == 1 and pg.locator(sel).inner_text().startswith('Playback'), 'F: the Simulation dock stays'
     errors += L.errors; ctx.close()
 
     # G) certifier (docked) → Path: Path is in front and ends above the dock, the certifier stays visible; certifier again → Path goes
