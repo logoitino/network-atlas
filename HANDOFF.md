@@ -1,8 +1,15 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2027-01-01 by Metamate (day-15 modules-campus-edge is live: artifact version 64, 85/291 perfected). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
+_Last updated: 2027-01-01 by Metamate (v85 one home for every action is live: artifact version 65). One URL only: `https://artifacts.internalmeta.com/a/2224816004774405`; never create separate preview links._
 
-**LIVE NOW:** artifact version 64, SHA-256 `24ffe9bedd55999378191cc99e6796997387552ecf0635a8053e5f810616203c` (day-15 modules-campus-edge — EX4300/EX4400 bays seatable, `df08cbf` on `main`, checker GO on `df08cbf` with same-checkout reproducible SHA-256; next `--if-match` base `2242857309636941`, always re-read). Checker GO on that exact build (2,797/2,797 unit, 113/113 browser, 47/47 secret lines blocked, 70/70 pings across 8/8 collector runs); served file re-downloaded, same SHA-256, `old-saves`, `browser`, and `live-discovery` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 65, SHA-256 `ccc71f98927a576a9e7a7ae73e166a5b349ada2488485eed0883374f3778e7c9` (v85 one home for every action, `4deb46a` on `main`; next `--if-match` base `2242931679629504`, always re-read). Checker GO on that exact commit; 2,810/2,810 unit and 114/114 browser on it, `tests/one-home.py` clean (142 entries and buttons pressed), readability in both looks. Served file re-downloaded, same SHA-256, `old-saves`, `browser`, `dark-mode`, `check` and `toolbox` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+
+**Jan 1 · v85: one home for every action — LIVE (artifact version 65, `4deb46a`) (Ian: "add in a checker to clean up the repetitive buttons and functionality and merge where possible and structure everything properly"):**
+- **Rules:** `docs/UI-STRUCTURE.md` says where every button, menu entry and shared helper belongs. Read it before adding one.
+- **Checks:** `tests/one-home.test.ts` (in `npm test`) and `tests/one-home.py` (browser, about 8 minutes). The version before had 32 repeats; now none. An exception needs its reason in the test.
+- **Merged:** one Learn ▾ (phones too) and a Help menu; labs only under Labs; Health check is a tab of Check my setup; Studio / Floor Plans switch; one set of estimate exports; helpers in `src/shared/`.
+- **Careful:** `h32chars` and `h32` differ on purpose, saved passwords use the first.
+- **Open, small:** (1) with the "Build a complete network" guide open, the guide covers the × of Check my setup (Esc closes it); move the panel left a little. (2) On a tablet (820 px) the panel covers a walk-through card's buttons until it is closed. (3) Alt+K and Alt+C do nothing in Plans, as before. (4) 42 blocks of CSS are still written twice (`node scripts/oneHome.mjs` lists them); merge a few at a time and lower `CSS_LIMIT`.
 
 **Jan 1 · Day-15 device-quality run (campus/edge modules, Denver 2027-01-01) — DONE (6/7 perfected, total 85/291):**
 - **Group:** `modules-campus-edge` (day 15 of 31): c9300-48p, c9300x-48hx, c9200-48p, ex4300-48p, ex4400-48p, c8300-2n2s-4t2x, srx1500. No earlier group was blocked/unverified (days 8–14 perfected and live), so today ran day 15.
@@ -418,7 +425,6 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (session f2b62fd5, v85: one home for every action) | 2026-12-31 23:37 MT | `src/ui/navOrder.ts`, `src/ui/actions.ts` (new), `src/ui/DeviceTray.tsx`, `src/ui/DialogShell.tsx`, `src/ui/studio/ProjectStudio.tsx`, `src/ui/studio/ConstructionLogistics.tsx`, `src/plans/PlansView.tsx`, `src/shared/*` (new), `tests/one-home.*` (new), `docs/UI-STRUCTURE.md` (new), and now that v84 is out: `src/Builder.tsx`, `src/main.tsx`, `src/search.ts`, `README.md` | Merge repeated buttons and menu entries, shared helpers for repeated code, and a checker that fails on new repeats. |
 
 ## Where to continue
 

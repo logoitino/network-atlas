@@ -43,7 +43,7 @@ def did(a, b):
     return ' | '.join(out)
 
 def opened(c, screen, store):
-    """the screen as it is after the first click: a saved lab a few minutes old is greeted by a Welcome back card, which covers part of it until then"""
+    """the screen as it is after the first click: a saved lab a few minutes old is greeted by a Welcome back card, which the first press closes. What a press did must not include that"""
     pg = c.fresh(screen, store); pg.wait_for_timeout(250)
     if pg.locator('.welcome-back').count(): pg.evaluate("()=>window.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))"); pg.wait_for_timeout(200)
     return pg
