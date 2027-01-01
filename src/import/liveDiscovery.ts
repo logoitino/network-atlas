@@ -197,41 +197,55 @@ export function matchHardwareModel(d:Pick<DiscoveredDevice,'vendor'|'model'|'rol
 
 /** Reject arbitrary prose like "hello world" or "vlan 10 is for staff" — require a real CLI line or structured show output. */
 function hasNetworkSignal(chunk:string):boolean{
- return /(?:^\s*(?:hostname\s+[A-Za-z0-9._-]+\s*$|set system host-name\s+\S+|interface\s+(?:Vlan|Loopback|Port-channel|Gigabit|TenGigabit|FastEthernet|Ethernet|Gi|Te|Fa|Eth|1\/1\/|ge-|xe-|et-)|vlan\s+[\d,-]+\s*$|router\s+(?:ospf|bgp|vrrp)\b|ip route\s+\d|ip routing\s*$|no ip routing\s*$|set\s+(?:interfaces|vlans|protocols|routing-options|security|firewall)\s+|switchport\s+(?:mode|access|trunk)\b|spanning-tree\s+|(?:ip\s+)?access-list\s+)|Device ID\s*:|System Name\s*[:=]|Local (?:Intf|Port|Interface)\b|LOCAL-PORT\s+CHASSIS-ID|Model\s+Number\s*[:=]|^[A-Za-z0-9._-]+[#>]\s*show\b|\S+\s+uptime\s+is\s+)/im.test(chunk);
+ return /(?:^\s*(?:hostname\s+[A-Za-z0-9._-]+\s*$|Hostname\s*:\s*\S+|set system host-name\s+\S+|interface\s+(?:Vlan|Loopback|Port-channel|Gigabit|TenGigabit|FastEthernet|Ethernet|Gi|Te|Fa|Eth|1\/1\/|ge-|xe-|et-)|vlan\s+[\d,-]+\s*$|router\s+(?:ospf|bgp|vrrp|eigrp|isis)\b|ip route\s+\d|ip routing\s*$|no ip routing\s*$|set\s+(?:interfaces|vlans|protocols|routing-options|security|firewall)\s+|switchport\s+(?:mode|access|trunk)\b|spanning-tree\s+|(?:ip\s+)?access-list\s+)|Device ID\s*:|System Name\s*[:=]|Local (?:Intf|Port|Interface)\b|LOCAL-PORT\s+CHASSIS-ID|Model\s+Number\s*[:=]|^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+[#>]\s*(?:show|terminal|no page|enable)\b|\S+\s+uptime\s+is\s+)/im.test(chunk);
 }
 
-/** Split pasted multi-device CLI text into per-device chunks cleanly:
- *  handles explicit `# --- DEVICE: ... ---` markers, `hostname` / `set system host-name`,
- *  AND prompt-name changes (`SW-A#show ...` followed by `SW-B#show ...`)! */
-function splitDeviceChunks(raw:string):string[]{
- const text=raw.replace(/\r\n?/g,'\n').trim();
- if(!text)return [];
- if(/^(?:#\s*---\s*DEVICE|===\s*DEVICE)/im.test(text)){
-  return text.split(/^(?=(?:#\s*---\s*DEVICE|===\s*DEVICE))/im).map(s=>s.trim()).filter(Boolean);
- }
- const lines=text.split('\n');
+/** Comprehensive secret/credential line detector across IOS, EOS, NX-OS, Junos & Aruba AOS-CX.
+ *  Stripped BEFORE config replay AND NEVER echoed in warnings! */
+const SECRET_LINE_RE=/(?:^|\s)(?:username\s+\S+.*(?:secret|password)|enable\s+(?:secret|password)|password\s+\S+|secret\s+\S+|authentication-key\b|message-digest-key\b|standby\s+\d+\s+authentication\b|vrrp\s+\d+\s+authentication\b|key-string\b|pre-shared-key\b|crypto\s+isakmp\s+key\b|snmp-server\s+community\b|set\s+snmp\s+community\b|encrypted-password\b|plain-text-password\b|ascii-text\b|tacacs-server\s+key\b|radius-server\s+key\b|neighbor\s+\S+\s+password\b)/i;
+
+/** Inner device splitter: splits multi-device pastes OR multi-device uploaded files on
+ *  `hostname`, `set system host-name`, Juniper `Hostname:`, or prompt-name changes (`SW-A#` -> `SW-B#`, `admin@SW-A>` -> `admin@SW-B>`). */
+function splitInnerDevices(section:string):string[]{
+ const lines=section.split('\n');
  const chunks:string[][]=[];
  let cur:string[]=[];
  let curName='';
+ let seenExplicitHost=false;
  for(const ln of lines){
-  const hm=ln.match(/^\s*(?:hostname\s+(\S+)|set system host-name\s+(\S+))/i);
-  const pm=ln.match(/^([A-Za-z][A-Za-z0-9._-]{1,35})[#>]\s*(?:show|terminal|no page)/i);
-  const nextName=hm?cleanName(hm[1]??hm[2]):pm?cleanName(pm[1]):'';
+  const hm=ln.match(/^\s*(?:hostname\s+(\S+)|set system host-name\s+(\S+)|Hostname\s*:\s*(\S+))/i);
+  const pm=ln.match(/^(?:[A-Za-z0-9._-]+@)?([A-Za-z][A-Za-z0-9._-]{1,35})[#>]\s*(?:show|terminal|no page|enable)/i);
+  const nextName=hm?cleanName(hm[1]??hm[2]??hm[3]):pm?cleanName(pm[1]):'';
+  const isNewExplicit=Boolean(hm&&/^(?:\s*hostname\s+|\s*set system host-name\s+)/i.test(ln));
   if(nextName&&curName&&nextName!==curName&&cur.length>=2){
    chunks.push(cur);
    cur=[ln];
    curName=nextName;
-  }else if(hm&&curName&&cur.length>=3){
+   seenExplicitHost=isNewExplicit;
+  }else if(isNewExplicit&&seenExplicitHost&&cur.length>=3){
    chunks.push(cur);
    cur=[ln];
    curName=nextName;
+   seenExplicitHost=true;
   }else{
    if(nextName&&!curName)curName=nextName;
+   if(isNewExplicit)seenExplicitHost=true;
    cur.push(ln);
   }
  }
  if(cur.length)chunks.push(cur);
  return chunks.map(c=>c.join('\n').trim()).filter(Boolean);
+}
+
+/** Split pasted multi-device CLI text OR uploaded multi-switch files into per-device chunks cleanly. */
+function splitDeviceChunks(raw:string):string[]{
+ const text=raw.replace(/\r\n?/g,'\n').trim();
+ if(!text)return [];
+ if(/^(?:#\s*---\s*DEVICE|===\s*DEVICE)/im.test(text)){
+  const sections=text.split(/^(?=(?:#\s*---\s*DEVICE|===\s*DEVICE))/im).map(s=>s.trim()).filter(Boolean);
+  return sections.flatMap(s=>splitInnerDevices(s));
+ }
+ return splitInnerDevices(text);
 }
 
 /** Parse VLAN range lists like `10,20,30-35` or `2-500` without truncating at 64. */
@@ -261,8 +275,8 @@ function splitOwnVsNeighborText(chunk:string):{ownText:string;neighborText:strin
  let inNbr=false;
  for(const ln of lines){
   const t=ln.trim();
-  // Prompt running a non-neighbor `show` command immediately returns to ownText!
-  const promptShow=t.match(/^[A-Za-z0-9._-]+[#>]\s*show\s+(.+)$/i);
+  // Prompt running a non-neighbor `show` command immediately returns to ownText (handles `SW1#show` AND Juniper `admin@SW1> show`)!
+  const promptShow=t.match(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+[#>]\s*show\s+(.+)$/i);
   if(promptShow){
    inNbr=/^(?:lldp|cdp)\b/i.test(promptShow[1]);
    if(inNbr)nbr.push(ln);else own.push(ln);
@@ -270,7 +284,7 @@ function splitOwnVsNeighborText(chunk:string):{ownText:string;neighborText:strin
   }
   if(/^(?:-------------------------+|LLDP Neighbor Information|LOCAL-PORT\s+CHASSIS-ID|Local Interface\s+Parent Interface|Interface\s+\S+\s+detected\s+\d+\s+LLDP|Local Intf\s*:|Local Port(?:\s+id)?\s*:|Chassis id\s*:|Device ID\s*:)/i.test(t)){
    inNbr=true;
-  }else if(inNbr&&/^(?:Total entries displayed|VLAN\s+Name\s+Status|Interface\s+IP-Address|Interface\s+Address|Proto\s+Local|hostname\s+\S+|set system host-name\s+\S+|interface\s+(?:Vlan|Loopback|Port-channel|Gigabit|TenGigabit|Ethernet|1\/1\/|ge-|xe-)|vlan\s+[\d,-]+\s*$|router\s+(?:ospf|bgp|vrrp)|(?:no\s+)?ip\s+routing|\d{1,4}\s+[A-Za-z0-9_-]{2,32}\s+(?:active|act\/unsup)\b|(?:Vlan|Loopback|GigabitEthernet|TenGigabitEthernet|FastEthernet|Ethernet|Gi|Te|Fa|Eth|1\/1\/)\S*\s+\d+\.\d+\.\d+\.\d+\s+(?:YES|NO|up|down))/i.test(t)){
+  }else if(inNbr&&/^(?:Total entries displayed|VLAN\s+Name\s+Status|Interface\s+IP-Address|Interface\s+Address|Proto\s+Local|Hostname\s*:|Model\s*:|set\s+|hostname\s+\S+|set system host-name\s+\S+|interface\s+(?:Vlan|Loopback|Port-channel|Gigabit|TenGigabit|Ethernet|1\/1\/|ge-|xe-)|vlan\s+[\d,-]+\s*$|router\s+(?:ospf|bgp|vrrp)|(?:no\s+)?ip\s+routing|\d{1,4}\s+[A-Za-z0-9_-]{2,32}\s+(?:active|act\/unsup)\b|(?:Vlan|Loopback|GigabitEthernet|TenGigabitEthernet|FastEthernet|Ethernet|Gi|Te|Fa|Eth|1\/1\/)\S*\s+\d+\.\d+\.\d+\.\d+\s+(?:YES|NO|up|down))/i.test(t)){
    inNbr=false;
   }
   if(inNbr)nbr.push(ln);else own.push(ln);
@@ -278,8 +292,8 @@ function splitOwnVsNeighborText(chunk:string):{ownText:string;neighborText:strin
  return {ownText:own.join('\n'),neighborText:nbr.join('\n')};
 }
 
-/** Extract clean replayable config lines from `ownText`, stripping credentials/passwords for privacy
- *  and recording any unsupported top-level config statements so users see transparently what was omitted. */
+/** Extract clean replayable config lines from `ownText`, stripping ALL credentials/passwords/keys/communities
+ *  and reporting EVERY unsupported top-level config block (filtering routine boilerplate like `service timestamps`). */
 function extractConfigLines(ownText:string,vendor:DiscoveredVendor):{lines:string[];dropped:string[];credsStripped:boolean}{
  const rawLines=ownText.split('\n');
  const dropped=new Set<string>();
@@ -289,36 +303,42 @@ function extractConfigLines(ownText:string,vendor:DiscoveredVendor):{lines:strin
   for(const l of rawLines){
    const t=l.trim();
    if(!/^set\s+/i.test(t))continue;
-   if(/authentication|encrypted-password|plain-text-password|secret/i.test(t)){credsStripped=true;continue;}
+   if(SECRET_LINE_RE.test(t)){credsStripped=true;continue;}
    kept.push(t);
   }
   return {lines:kept,dropped:[],credsStripped};
  }
+
+ const BOILERPLATE_RE=/^(?:service\s+(?:timestamps|password-encryption|compress-config|pad|tcp-keepalives)|ip\s+forward-protocol|no\s+ip\s+(?:http|domain[- ]lookup|source-route)|no\s+aaa\s+new-model|no\s+service\s+|boot-(?:start|end)-marker|version\s+\d|end$|exit$|Building configuration|Current configuration|Last configuration|Using \d+ out of|transceiver\s+|hardware\s+|mac address-table|errdisable\s+recovery|line\s+con\s+0|line\s+aux\s+0|clock\s+timezone|system\s+mtu|spanning-tree\s+extend\s+system-id)/i;
+ const SHOW_OUTPUT_RE=/^(?:Model\s+Number|Hardware|Product\s+Name|Model\s*[:=]|Hostname\s*[:=]|Total entries|show\s+|VLAN\s+Name|Interface\s+IP-Address|Interface\s+Address|Port\s+Name\s+Status|----+$|====+$|\S+\s+uptime\s+is\b|Cisco\s+|Arista\s+|HPE\s+|Juniper\s+|Junos:|Copyright|ROM:|System image|Processor|Compiled|Installed|Kernel\s+uptime|Switch\s+Ports|------|\*\s+\d+|Physical|Interface\s+Admin|LOCAL-PORT|LLDP\s+Neighbor|CDP\s+Neighbor)/i;
 
  const out:string[]=[];
  let inBlock=false;
  let skippingBlock=false;
  for(const raw of rawLines){
   const t=raw.trim();
-  if(!t||t.startsWith('#')||/^(?:Model\s+Number|Hardware|Product\s+Name|Model|Building configuration|Current configuration|Total entries|show\s+|VLAN\s+Name|Interface\s+IP-Address|----+$|\S+\s+uptime\s+is\b|Cisco IOS|Arista|HPE Aruba|Copyright|ROM:|System image|Last configuration|version\s+\d|end$)/i.test(t))continue;
-  if(/^[A-Za-z0-9._-]+[#>]\s*(?:show|terminal|no page)\b/i.test(t)){inBlock=false;skippingBlock=false;continue;}
+  if(!t||t.startsWith('#'))continue;
+  if(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+[#>]\s*(?:show|terminal|no page|enable)\b/i.test(t)){inBlock=false;skippingBlock=false;continue;}
+  if(SHOW_OUTPUT_RE.test(t))continue;
   if(/^\d{1,4}\s+[A-Za-z0-9_-]{2,32}\s+(?:active|act\/unsup)\b/i.test(t))continue;
-  if(/^(?:Vlan|Loopback|GigabitEthernet|TenGigabitEthernet|FastEthernet|Ethernet|Gi|Te|Fa|Eth|1\/1\/)\S*\s+\d+\.\d+\.\d+\.\d+\s+(?:YES|NO|up|down)/i.test(t))continue;
+  if(/^(?:Vlan|Loopback|GigabitEthernet|TenGigabitEthernet|FastEthernet|Ethernet|Gi|Te|Fa|Eth|1\/1\/|ge-|xe-|irb)\S*\s+\d+\.\d+\.\d+\.\d+\s+(?:YES|NO|up|down)/i.test(t))continue;
   if(t==='!'){inBlock=false;skippingBlock=false;out.push('!');continue;}
 
-  // Security: strip real credentials / passwords / secrets so they are NEVER saved into exported board JSON!
-  if(/^(?:username\s+\S+.*(?:secret|password)|enable\s+(?:secret|password)|password\s+\S+|secret\s+\S+)/i.test(t)){
+  // Security: strip EVERY credential, password, PSK, OSPF/HSRP auth key & SNMP community BEFORE replay or warnings!
+  if(SECRET_LINE_RE.test(t)){
    credsStripped=true;
    continue;
   }
 
   const isIndented=raw.startsWith(' ')||raw.startsWith('\t');
   if(!isIndented){
-   const isSupportedTop=/^(?:hostname|ip domain|dns domain|ip ssh|crypto key|vlan\s+[\d,-]+|interface\s+|router\s+(?:ospf|bgp|vrrp)|(?:no\s+)?ip routing|ip route\s+|ip default-gateway|ip nat\s+|ip dhcp (?:pool|excluded-address)|ip access-list|access-list|spanning-tree|ntp |logging |line vty|vrrp )/i.test(t);
+   if(BOILERPLATE_RE.test(t)){inBlock=false;skippingBlock=true;continue;}
+   const isSupportedTop=/^(?:hostname|ip domain|dns domain|ip ssh|crypto key|vlan\s+[\d,-]+|interface\s+|router\s+(?:ospf|bgp|vrrp)|(?:no\s+)?ip routing|ip route\s+|ip default-gateway|ip nat\s+|ip dhcp (?:pool|excluded-address)|ip access-list|access-list|spanning-tree|ntp |logging |line vty|vrrp |no\s+spanning-tree|no\s+ip\s+route)/i.test(t);
    if(isSupportedTop){
     inBlock=true;skippingBlock=false;
     out.push(raw);
-   }else if(/^(?:ip |crypto |policy-map|class-map|route-map|snmp-server|tacacs|radius|aaa |prefix-list|ip prefix-list|track |ip sla|banner |service |boot |archive|control-plane|errdisable|mls |qos )/i.test(t)){
+   }else if(/^[a-z][a-z0-9-]+(?:\s+\S+)+$/i.test(t)&&!/^(?:%|Error|Invalid|Unrecognized|Note:|Tip:)/i.test(t)){
+    // Report EVERY unsupported top-level config statement (EIGRP, IS-IS, VRF, IPv6, object-group, monitor session, etc.)!
     inBlock=false;skippingBlock=true;
     const kw=t.split(/\s+/).slice(0,2).join(' ');
     dropped.add(kw);
@@ -336,14 +356,20 @@ function extractConfigLines(ownText:string,vendor:DiscoveredVendor):{lines:strin
 function parseCliChunk(chunk:string,idx:number):DiscoveredDevice|null{
  if(!hasNetworkSignal(chunk))return null;
  const {ownText,neighborText}=splitOwnVsNeighborText(chunk);
- const vendor=inferVendorFromText(ownText||chunk);
+ // Strip `# --- DEVICE: ... ---` wrapper comment before detecting vendor so a collector `--vendor` hint never overrides real device output!
+ const ownBody=ownText.replace(/^#\s*---\s*DEVICE:[^\n]*\n?/im,'');
+ const vendor=inferVendorFromText(ownBody)||inferVendorFromText(ownText||chunk);
 
- // Hostname priority: 1) explicit hostname/set system host-name, 2) `<Name> uptime is ...`,
- // 3) CLI prompt `<Name>#` / `<Name>>`, 4) `# --- DEVICE: <ip/name> ---` marker last!
+ // Hostname priority: 1) explicit hostname / set system host-name / Juniper `Hostname:`,
+ // 2) `<Name> uptime is ...` (ignoring Nexus "Kernel uptime is ..."),
+ // 3) CLI prompt `SW1#` or Juniper `admin@SW1>`, 4) `# --- DEVICE: <ip/name> ---` marker last!
+ const uptimeM=ownText.match(/^\s*([A-Za-z][A-Za-z0-9._-]{1,35})\s+uptime\s+is\b/im);
+ const validUptime=uptimeM&&!/^(?:kernel|system|switch|router|device|chassis)$/i.test(uptimeM[1])?uptimeM[1]:undefined;
  const hm=ownText.match(/^\s*hostname\s+(\S+)/im)
   ??ownText.match(/^\s*set system host-name\s+(\S+)/im)
-  ??ownText.match(/^\s*([A-Za-z][A-Za-z0-9._-]{1,35})\s+uptime\s+is\b/im)
-  ??chunk.match(/^([A-Za-z][A-Za-z0-9._-]{1,35})[#>]\s*(?:show|terminal|no page)/im)
+  ??ownText.match(/^\s*Hostname\s*:\s*(\S+)/im)
+  ??(validUptime?[null,validUptime]:null)
+  ??chunk.match(/^(?:[A-Za-z0-9._-]+@)?([A-Za-z][A-Za-z0-9._-]{1,35})[#>]\s*(?:show|terminal|no page|enable)/im)
   ??ownText.match(/^#\s*---\s*DEVICE:\s*([^\s(]+)/im)
   ??chunk.match(/^#\s*---\s*DEVICE:\s*([^\s(]+)/im);
  const name=cleanName(hm?.[1])||`DEVICE-${idx+1}`;
@@ -605,9 +631,10 @@ function replayDeviceCli(board:Board,devId:string,lines:string[]):{board:Board;s
   const r=runLiveCli(b,devId,sess,cmd,rt);
   b=r.board;sess=r.session;
   const out=r.output.trim();
-  const benign=/^(?:%SYS-5-CONFIG_I|%Warning:\s*portfast|%SSH-5-ENABLED|The name for the keys|% The key modulus|% Generating)/i.test(out);
+  const benign=/^(?:%SYS-5-CONFIG_I|%Warning:\s*portfast|%SSH-5-ENABLED|The name for the keys|% The key modulus|% Generating|%?\s*(?:OSPF:\s*)?Reload or use "clear ip ospf process")/i.test(out);
   if(!benign&&/(invalid|incomplete|unknown|syntax error|refused|not recognized|error:|% )/i.test(out)){
-   skippedLines.push(cmd.trim());
+   // Never leak a secret line into preview warnings even as a fallback!
+   if(!SECRET_LINE_RE.test(cmd))skippedLines.push(cmd.trim());
   }
  };
  if(fl==='junos'){

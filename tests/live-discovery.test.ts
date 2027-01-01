@@ -60,6 +60,183 @@ test('v84: SAMPLE_OFFICE_CLI maps exact ports (no iDRAC), deduplicates links, ro
  const ap=res.board.devices.find(d=>d.name==='AP-LOBBY')!;
  const pingSrv=ask(res.board,ap.id,srv.id);
  assert.equal(pingSrv.yes,true,`AP-LOBBY should reach APP-SRV1 across CORE-SW1 routing: ${pingSrv.say}`);
+ // Zero false warnings on SAMPLE_OFFICE_CLI (no spurious router-id skipped notice!)
+ assert.deepEqual(res.warnings,[],`SAMPLE_OFFICE_CLI should open with 0 warnings, got: ${res.warnings.join(' | ')}`);
+});
+
+test('v84: SSH collector exact command lists across ALL 4 bootcamp racks — WITH & WITHOUT prompts (8/8 matrix)',()=>{
+ const cmdsByVendor:{[k:string]:string[]}={
+  cisco:['terminal length 0','enable','show version','show running-config','show lldp neighbors detail','show cdp neighbors detail','show ip interface brief','show vlan brief'],
+  arista:['terminal length 0','enable','show version','show running-config','show lldp neighbors detail','show ip interface brief','show vlan'],
+  juniper:['show version | no-more','show configuration | display set | no-more','show lldp neighbors | no-more','show interfaces terse | no-more'],
+  aruba:['no page','enable','show version','show running-config','show lldp neighbor-info','show ip interface brief','show vlan'],
+ };
+ const racks:[ 'cisco-ccna'|'arista-ace-a'|'juniper-jncia'|'aruba-acsa', number, string ][]=[
+  ['cisco-ccna',9,'cisco'],
+  ['arista-ace-a',8,'arista'],
+  ['juniper-jncia',8,'juniper'],
+  ['aruba-acsa',8,'aruba'],
+ ];
+ for(const [tid,modIdx,vKey] of racks){
+  const orig=bootcampStageBoard(tid,modIdx);
+  const netDevs=orig.devices.filter(d=>d.kind!=='power'&&d.kind!=='workstation'&&d.kind!=='server'&&d.name!=='ISP');
+  const netNames=new Set(netDevs.map(d=>d.name));
+  const wantLinks=new Set<string>();
+  for(const c of orig.cables){
+   const da=orig.devices.find(x=>x.id===c.a.device),db=orig.devices.find(x=>x.id===c.b.device);
+   if(!da||!db||!netNames.has(da.name)||!netNames.has(db.name))continue;
+   const ka=`${da.name} ${cliName(da,c.a.port)}`,kb=`${db.name} ${cliName(db,c.b.port)}`;
+   wantLinks.add(ka<kb?`${ka} ↔ ${kb}`:`${kb} ↔ ${ka}`);
+  }
+  const wantSvis=netDevs.reduce((n,d)=>n+Object.values(d.net?.svis??{}).filter(s=>Boolean(s.ip)).length,0);
+  const wantRouted=netDevs.reduce((n,d)=>n+Object.values(d.net?.ifaces??{}).filter(x=>Boolean(x.ip)).length,0);
+
+  for(const withPrompts of [true,false]){
+   const rt=createNetRuntime();
+   const chunks:string[]=[];
+   netDevs.forEach((d,idx)=>{
+    const fl=flavorOf(d);
+    const cmds=cmdsByVendor[fl==='ios'?'cisco':fl==='eos'?'arista':fl==='junos'?'juniper':'aruba']??cmdsByVendor[vKey];
+    let sess=consoleStartCli(d);
+    const outLines:string[]=[`# --- DEVICE: 192.168.10.${idx+1} (${vKey}) ---`];
+    for(const cmd of cmds){
+     const prompt=fl==='junos'?`admin@${d.name}> `:sess.mode==='exec'?`${d.name}#`:`${d.name}>`;
+     const r=runLiveCli(orig,d.id,sess,cmd,rt);
+     sess=r.session;
+     if(withPrompts)outLines.push(`${prompt}${cmd}`);
+     if(r.output.trim())outLines.push(r.output);
+    }
+    chunks.push(outLines.join('\n'));
+   });
+   const imp=parseDiscoveryInput(chunks.join('\n\n'),`SSH ${tid} ${withPrompts?'prompts':'noprompts'}`);
+   assert.equal(imp.ok,true,`${tid} prompts=${withPrompts}: ${imp.error}`);
+   const gotNetDevs=imp.board.devices.filter(d=>netNames.has(d.name));
+   assert.equal(gotNetDevs.length,netDevs.length,`${tid} prompts=${withPrompts}: expected ${netDevs.length} net devices, got ${imp.devices.map(x=>x.name).join(',')}`);
+   const gotLinks=new Set<string>();
+   for(const c of imp.board.cables){
+    const da=imp.board.devices.find(x=>x.id===c.a.device),db=imp.board.devices.find(x=>x.id===c.b.device);
+    if(!da||!db||!netNames.has(da.name)||!netNames.has(db.name))continue;
+    const ka=`${da.name} ${cliName(da,c.a.port)}`,kb=`${db.name} ${cliName(db,c.b.port)}`;
+    gotLinks.add(ka<kb?`${ka} ↔ ${kb}`:`${kb} ↔ ${ka}`);
+   }
+   const missing=[...wantLinks].filter(x=>!gotLinks.has(x));
+   assert.deepEqual(missing,[],`${tid} prompts=${withPrompts}: missing links (${gotLinks.size}/${wantLinks.size})`);
+   const gotSvis=gotNetDevs.reduce((n,d)=>n+Object.values(d.net?.svis??{}).filter(s=>Boolean(s.ip)).length,0);
+   assert.equal(gotSvis,wantSvis,`${tid} prompts=${withPrompts}: SVI count mismatch`);
+   const gotRouted=gotNetDevs.reduce((n,d)=>n+Object.values(d.net?.ifaces??{}).filter(x=>Boolean(x.ip)).length,0);
+   assert.equal(gotRouted,wantRouted,`${tid} prompts=${withPrompts}: routed IP count mismatch (${gotRouted} vs ${wantRouted})`);
+   const r1=imp.board.devices.find(d=>d.name==='R1')!,c1=imp.board.devices.find(d=>d.name==='CORE-SW1')!;
+   assert.equal(ask(imp.board,r1.id,'10.60.10.1').yes,true,`${tid} prompts=${withPrompts}: R1 -> 10.60.10.1 failed`);
+   assert.equal(ask(imp.board,c1.id,'10.255.60.1').yes,true,`${tid} prompts=${withPrompts}: CORE-SW1 -> 10.255.60.1 failed`);
+  }
+ }
+});
+
+test('v84: secret canary zero-leakage + Nexus Kernel uptime + multi-switch upload + Junos multi-paste + arbitrary unsupported blocks',()=>{
+ const ciscoSecrets=`
+hostname SECRET-SW
+Model Number : C9300-48P
+username ops privilege 15 secret CANARY_USER_1
+enable secret CANARY_ENABLE_2
+snmp-server community CANARY_SNMP_3 RO
+interface GigabitEthernet1/0/1
+ ip ospf authentication-key CANARY_OSPF_4
+interface Vlan10
+ ip address 10.1.10.2 255.255.255.0
+ standby 10 ip 10.1.10.1
+ standby 10 authentication CANARY_HSRP_5
+ standby 10 authentication md5 key-string CANARY_KEYSTR_6
+line vty 0 4
+ password CANARY_VTY_7
+`;
+ const cs=parseDiscoveryInput(ciscoSecrets);
+ assert.equal(cs.ok,true,cs.error);
+ const csDump=serializeBoard(cs.board)+' '+cs.warnings.join(' ');
+ for(const tok of ['CANARY_USER_1','CANARY_ENABLE_2','CANARY_SNMP_3','CANARY_OSPF_4','CANARY_HSRP_5','CANARY_KEYSTR_6','CANARY_VTY_7']){
+  assert.ok(!csDump.includes(tok),`Cisco secret leaked into board/warnings: ${tok}`);
+ }
+
+ const junosSecrets=`
+set system host-name SRX-SEC
+set system login user admin authentication encrypted-password CANARY_J_PASS_8
+set security ike policy POL pre-shared-key ascii-text CANARY_J_PSK_9
+set snmp community CANARY_J_SNMP_10 authorization read-only
+set interfaces irb unit 10 family inet address 10.2.10.1/24
+`;
+ const js=parseDiscoveryInput(junosSecrets);
+ assert.equal(js.ok,true,js.error);
+ const jsDump=serializeBoard(js.board)+' '+js.warnings.join(' ');
+ for(const tok of ['CANARY_J_PASS_8','CANARY_J_PSK_9','CANARY_J_SNMP_10']){
+  assert.ok(!jsDump.includes(tok),`Junos secret leaked into board/warnings: ${tok}`);
+ }
+
+ const nexus=`
+# --- DEVICE: N9K-LEAF1 ---
+Cisco Nexus Operating System (NX-OS) Software
+Hardware: cisco Nexus9000 C93180YC-FX3 Chassis
+Kernel uptime is 14 day(s), 3 hour(s)
+vlan 10
+`;
+ const nx=parseDiscoveryInput(nexus);
+ assert.equal(nx.ok,true,nx.error);
+ assert.equal(nx.devices[0].name,'N9K-LEAF1','Nexus switch must not be named Kernel');
+
+ const uploadedMulti=`# --- DEVICE: combined-capture ---
+hostname CORE-1
+Model Number : C9300-48P
+vlan 10
+interface Vlan10
+ ip address 10.3.10.1 255.255.255.0
+!
+hostname ACC-1
+Model Number : C9300-48P
+vlan 20
+interface Vlan20
+ ip address 10.3.20.1 255.255.255.0
+`;
+ const um=parseDiscoveryInput(uploadedMulti);
+ assert.equal(um.ok,true,um.error);
+ assert.deepEqual(um.devices.map(d=>d.name).sort(),['ACC-1','CORE-1'],'multi-switch uploaded file must split into 2 devices');
+
+ const twoJunos=`
+set system host-name EX-CORE1
+set vlans CORP vlan-id 10
+set interfaces irb unit 10 family inet address 10.4.10.1/24
+set system host-name EX-CORE2
+set vlans CORP vlan-id 10
+set interfaces irb unit 10 family inet address 10.4.10.2/24
+`;
+ const tj=parseDiscoveryInput(twoJunos);
+ assert.equal(tj.ok,true,tj.error);
+ assert.deepEqual(tj.devices.map(d=>d.name).sort(),['EX-CORE1','EX-CORE2'],'two pasted Junos captures must split cleanly');
+
+ const unsup=`
+hostname WARN-SW
+Model Number : C9300-48P
+service timestamps debug datetime msec
+ip forward-protocol nd
+router eigrp 100
+ network 10.0.0.0
+!
+router isis CORE
+ net 49.0001.0000.0000.0001.00
+!
+vrf definition MGMT
+ rd 65000:99
+!
+ipv6 unicast-routing
+object-group network SERVERS
+ host 10.1.20.10
+!
+monitor session 1 source interface Gi1/0/1
+`;
+ const uw=parseDiscoveryInput(unsup);
+ assert.equal(uw.ok,true,uw.error);
+ const wText=uw.warnings.join(' ');
+ for(const kw of ['router eigrp','router isis','vrf definition','ipv6 unicast-routing','object-group network','monitor session']){
+  assert.ok(wText.toLowerCase().includes(kw),`expected unsupported block "${kw}" in warnings: ${wText}`);
+ }
+ assert.ok(!/service timestamps|ip forward-protocol/i.test(wText),'routine boilerplate should not spam warnings');
 });
 
 test('v84: round-trip import of ALL 4 Network Atlas bootcamp racks preserves exact ports & live L3 routing',()=>{

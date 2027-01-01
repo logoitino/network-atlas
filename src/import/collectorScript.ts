@@ -30,7 +30,7 @@ Examples:
   python3 atlas-collector.py --confirm-authorized --mode ssh --seeds 192.168.10.1,192.168.10.2 \\
       --user admin --vendor cisco --out discovered-network.atlas-collector.json
 """
-import argparse, json, os, shutil, subprocess, sys
+import argparse, json, os, re, shutil, subprocess, sys
 from datetime import datetime, timezone
 
 SCHEMA = "network-atlas-collector-v1"
@@ -48,11 +48,24 @@ OID_CDP_DEV_PORT  = "1.3.6.1.4.1.9.9.23.1.2.1.1.7"
 OID_CDP_PLATFORM  = "1.3.6.1.4.1.9.9.23.1.2.1.1.8"
 
 SSH_READ_ONLY_CMDS = {
-    "cisco":   "terminal length 0\\nshow version\\nshow lldp neighbors detail\\nshow cdp neighbors detail\\nshow ip interface brief\\nshow vlan brief\\n",
-    "arista":  "terminal length 0\\nshow version\\nshow lldp neighbors detail\\nshow ip interface brief\\nshow vlan\\n",
-    "juniper": "show version | no-more\\nshow lldp neighbors | no-more\\nshow interfaces terse | no-more\\n",
-    "aruba":   "no page\\nshow version\\nshow lldp neighbor-info\\nshow ip interface brief\\nshow vlan\\n",
+    "cisco":   "terminal length 0\\nenable\\nshow version\\nshow running-config\\nshow lldp neighbors detail\\nshow cdp neighbors detail\\nshow ip interface brief\\nshow vlan brief\\n",
+    "arista":  "terminal length 0\\nenable\\nshow version\\nshow running-config\\nshow lldp neighbors detail\\nshow ip interface brief\\nshow vlan\\n",
+    "juniper": "show version | no-more\\nshow configuration | display set | no-more\\nshow lldp neighbors | no-more\\nshow interfaces terse | no-more\\n",
+    "aruba":   "no page\\nenable\\nshow version\\nshow running-config\\nshow lldp neighbor-info\\nshow ip interface brief\\nshow vlan\\n",
 }
+
+SECRET_LINE_RE = re.compile(
+    r"(?:^|\\s)(?:username\\s+\\S+.*(?:secret|password)|enable\\s+(?:secret|password)|"
+    r"password\\s+\\S+|secret\\s+\\S+|authentication-key\\b|message-digest-key\\b|"
+    r"standby\\s+\\d+\\s+authentication\\b|vrrp\\s+\\d+\\s+authentication\\b|key-string\\b|"
+    r"pre-shared-key\\b|crypto\\s+isakmp\\s+key\\b|snmp-server\\s+community\\b|"
+    r"set\\s+snmp\\s+community\\b|encrypted-password\\b|plain-text-password\\b|"
+    r"ascii-text\\b|tacacs-server\\s+key\\b|radius-server\\s+key\\b|neighbor\\s+\\S+\\s+password\\b)",
+    re.IGNORECASE,
+)
+
+def strip_secrets(text: str) -> str:
+    return "\\n".join(ln for ln in text.splitlines() if not SECRET_LINE_RE.search(ln))
 
 def snmp_walk(host: str, community: str, oid: str, timeout: int = 3) -> list[tuple[str, str]]:
     cmd = ["snmpwalk", "-v2c", "-c", community, "-t", str(timeout), "-r", "1", "-Onq", host, oid]
@@ -163,7 +176,7 @@ def collect_ssh(seeds: list[str], user: str, vendor: str) -> dict:
             err = (res.stderr or "empty output").strip().splitlines()[0] if (res.stderr or "").strip() else "no output"
             print(f"[error] SSH failed on {host} (rc={res.returncode}): {err}", file=sys.stderr)
             continue
-        chunks.append(f"# --- DEVICE: {host} ({vendor}) ---\\n{res.stdout}")
+        chunks.append(f"# --- DEVICE: {host} ({vendor}) ---\\n{strip_secrets(res.stdout)}")
     if not chunks:
         sys.exit("Error: SSH collection failed on all seed hosts. No snapshot written.")
     return {"schema": SCHEMA, "collectedAt": datetime.now(timezone.utc).isoformat(), "source": "ssh-readonly", "rawCli": "\\n".join(chunks), "devices": []}
