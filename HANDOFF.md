@@ -425,6 +425,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
+| Metamate (session f2b62fd5, v86: network scanner) | 2027-01-01 10:40 MT | `src/import/*`, `src/ui/LiveImportDialog.tsx`, `src/ui/live-import.css`, `src/board.ts` (liveOps fields only), `src/search.ts`, `src/Builder.tsx` (Live Ops lines only), `tests/live-discovery*`, `tests/network-scan*` (new), `README.md` | Ian: "Yes build and scan my home network". Range scan, follow neighbors, show what could not be read, compare with the last scan |
 
 ## Where to continue
 
