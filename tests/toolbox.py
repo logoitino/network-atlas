@@ -19,9 +19,9 @@ with sync_playwright() as p:
  assert all(s in text for s in ['multimode','Carrier up','Trunk allows 10, 20','Trunk allows 20']),text
  page.get_by_label('Cable to inspect').focus();page.keyboard.press('Escape')
  expect(dock).to_have_count(0)
- assert page.get_by_role('navigation',name='Workflow steps').evaluate('e => e.contains(document.activeElement)'),'focus returns to the step that opens the panel'
+ assert page.get_by_role('button',name='Show tools').evaluate('e => e===document.activeElement'),'focus returns to the panel toggle'
  assert page.locator('.builder-diagram').is_visible()
- L.tools();assert 'Carrier up' in page.locator('.inspect-result').inner_text(),'the inspector keeps its cable'
+ L.click('Show tools');assert 'Carrier up' in page.locator('.inspect-result').inner_text(),'the inspector keeps its cable'
  # the same panel is reachable from the top menu (View ▸ Workflow ▸ Workflow dock)
  L.click('Hide tools');L.menu('View','Workflow','Workflow dock');expect(dock).to_be_visible();L.click('Hide tools')
  page.goto(URL+'#datacenter');expect(page.get_by_role('heading',name='Data Center')).to_be_visible();page.reload();expect(page.get_by_role('heading',name='Data Center')).to_be_visible()

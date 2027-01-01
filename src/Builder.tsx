@@ -281,7 +281,6 @@ import {howToCards} from './learn/howtos';
 import {quickCommands} from './cli/complete';
 import {flavorOf as cliFlavorOf} from './cli/common';
 import {handbook as studioHandbook} from './ui/studio/studioData';
-const handbookCards=()=>{try{return studioHandbook.cards();}catch{return [];}};
 import {HandbookPanel} from './ui/studio/HandbookPanel';
 import {ProTip} from './ui/studio/ProTip';
 import {examItemsForExercise,requestExamFocus} from './learn/examContext.ts';
@@ -3180,8 +3179,8 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const wr=activePlace?{siteId:placeSite?.id,siteName:placeSite?.name??'Outside any building',zone:placeZone?.name}:undefined;
  const worldCrumbs:{label:string;run?:()=>void;cls?:string}[]=!worldMode&&wr?[{label:'World',cls:'crumb-world',run:()=>{worldReturn.back();onNavigate?.('world');}},{label:wr.zone?`${wr.siteName} · ${wr.zone}`:wr.siteName}]:[];
  const dcContextSite=board.sites?.find(s=>s.id===dcSiteId);
- const crumbs0:{label:string;run?:()=>void;cls?:string}[]=worldMode?(plansMode?[{label:'Project Studio',run:()=>onNavigate?.('studio')},{label:'Plans'}]:[{label:'World'}]):view==='network'?[{label:'Network Builder',run:()=>{setFocus(null);setPick('');}},{label:diagramShown?'Diagram':show2D?'2D map':'3D bench'},...(crumbSel?[{label:crumbSel.name}]:[]),...(focus?.kind==='port'&&crumbSel?[{label:realPortName(crumbSel,focus.port)}]:[])]
-  :[{label:'Data Center',run:()=>{setFocus(null);setPick('');}},...(dcContextSite&&wr?.siteId!==dcContextSite.id?[{label:dcContextSite.name}]:[]),{label:dcFloor?'Data hall floor plan':three?'3D racks':`Rack elevation (${dcSide})`},
+ const crumbs0:{label:string;run?:()=>void;cls?:string}[]=worldMode?(plansMode?[{label:'Plans'}]:[{label:'World'}]):view==='network'?[/* v85: the trail starts inside the workspace; the lit tab already names it */{label:diagramShown?'Diagram':show2D?'2D map':'3D bench',run:()=>{setFocus(null);setPick('');}},...(crumbSel?[{label:crumbSel.name}]:[]),...(focus?.kind==='port'&&crumbSel?[{label:realPortName(crumbSel,focus.port)}]:[])]
+  :[...(dcContextSite&&wr?.siteId!==dcContextSite.id?[{label:dcContextSite.name}]:[]),{label:dcFloor?'Data hall floor plan':three?'3D racks':`Rack elevation (${dcSide})`,run:()=>{setFocus(null);setPick('');}},
    ...(crumbSel?.rack?[{label:board.racks.find(r=>r.id===crumbSel.rack)?.name??'Rack',run:()=>{setFocus(null);}},{label:crumbSel.zeroU?`0U ${crumbSel.zeroU.side}`:`U${crumbSel.unit}`},{label:crumbSel.name}]:crumbSel?[{label:'Staging bench'},{label:crumbSel.name}]:[])];
  /* v48 re-check: unsaved-change counts are cached per device object (an edit replaces only the edited device), so an edit on a
     2000-device world diffs one running-config, not all of them (~0.35 s) */
@@ -3629,7 +3628,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   return `${devGK}|${psTok(portStates[x.id])}|${labelPlace.get(x.id)??''}${labelDxRef.current.get(x.id)??''}:${labelDyRef.current.get(x.id)??''}|${pick===x.id?1:0}${fp?JSON.stringify(focus)+portSel.join(','):''}|${dragId===x.id||dcDrag?.id===x.id?1:0}|${multi.includes(root)?1:0}|${routeHover===x.id?1:0}|${tool==='configure'&&pick===x.id?configPort:''}`;};
  if(typeof window!=='undefined'&&(window as unknown as {__dbgGK?:boolean}).__dbgGK){const w=window as unknown as {__gkPrev?:unknown[];__gkDiff?:string[]};const cur=JSON.parse(devGK) as unknown[];if(w.__gkPrev)cur.forEach((v,i)=>{if(JSON.stringify(v)!==JSON.stringify(w.__gkPrev![i]))(w.__gkDiff??=[]).push(String(i));});w.__gkPrev=cur;}
  const devEl=(x:Device,make:()=>ReactNode)=>{const k=devKey(x),c=devCache.current.get(x.id);if(c&&c.dev===x&&c.gk===k)return c.el;const el=make();devCache.current.set(x.id,{dev:x,gk:k,el});return el;};
- useLayoutEffect(()=>{if(!tools&&refocusToggle.current){refocusToggle.current=false;[...document.querySelectorAll<HTMLButtonElement>('.hud-stepper [aria-current=step],.hud-stepper button,[aria-controls="builder-workflow"]')].find(x=>x.offsetParent!==null)?.focus(); /* v85: the step that opened it, or Show tools where the steps are not drawn */}},[tools]);
+ useLayoutEffect(()=>{if(!tools&&refocusToggle.current){refocusToggle.current=false;['[aria-controls="builder-workflow"]','.hud-stepper [aria-current=step]','.hud-stepper button'].map(q=>document.querySelector<HTMLButtonElement>(q)).find(x=>x&&x.offsetParent!==null)?.focus(); /* v85: Show tools, or the step that stands in for it */}},[tools]);
  // v32 perf: state classes replacing ancestor :has() selectors (see builder-workflow.css)
  useLayoutEffect(()=>{const sc=canvasRef.current,ls=sc?.closest('.lab-stage');if(!sc)return;
   const t=(el:Element|null|undefined,c:string,on:boolean)=>{if(el&&el.classList.contains(c)!==on)el.classList.toggle(c,on);};
@@ -3679,7 +3678,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
       {!worldMode&&<label><span>View</span><select aria-label="Workspace view" value={view==='network'?(net3d?'3d':diagramOn?'diagram':'2d'):dcFloor?'floor':(three?'3d':'2d')} onChange={e=>{const v=e.target.value;withViewTransition(()=>{if(view==='network'){setNet3d(v==='3d');setDiagramOn(v==='diagram');}else{setDcFloor(v==='floor');setThree(v==='3d');if(v==='floor')openDcFloor();}},{kind:'view'});dismissHoverNow();}}><option value="2d">{view==='network'?'2D map':'Rack elevation'}</option>{view==='network'&&<option value="diagram">Diagram</option>}<option value="3d">{view==='network'?'3D bench':'3D racks'}</option>{view==='dc'&&<option value="floor">Data hall floor plan</option>}</select></label>}
 
       <button type="button" className="check-btn" title="Check my setup (C): what fails, why, and how to fix it" aria-pressed={checkOpen} onClick={openCheck}><span aria-hidden="true">✓</span> Check my setup</button>
-      {(!worldMode||mountTools)&&<button className={mountTools?undefined:'tools-open'} aria-controls="builder-workflow" aria-expanded={mountTools} title={mountTools?'Tuck Build workflow away (or click blank canvas space)':'Open optional form, rack, stacking & cable-inspection tools'} onClick={()=>{setTools(!tools);dismissHoverNow();}}>{mountTools?'Hide tools':'Show tools'}</button>}
+      {(!worldMode||mountTools)&&<button className={!mountTools&&workflow.some(([k])=>k===tool)?'tools-open':undefined /* the cable inspector, stacking or lab guide was open: no step brings those back */} aria-controls="builder-workflow" aria-expanded={mountTools} title={mountTools?'Tuck Build workflow away (or click blank canvas space)':'Open optional form, rack, stacking & cable-inspection tools'} onClick={()=>{setTools(!tools);dismissHoverNow();}}>{mountTools?'Hide tools':'Show tools'}</button>}
      </>}
     </div>
     {board.liveOps&&!missionRef&&!howto&&!howtoOpen&&!bootcampOpen&&!learnHost&&!buildGuide&&!chassisOpen&&<div className="lo-ops-bar" role="region" aria-label="Live Ops status">
@@ -3699,7 +3698,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    <section className="scene full-canvas" ref={canvasRef} aria-label="Build canvas" onPointerDownCapture={()=>{if(port3d)setPort3d(null);}} onContextMenu={e=>{if((e.target as Element).tagName==="CANVAS")e.preventDefault(); /* v50: the 3D views emit atlas:3d-context (right-drag pans, no menu) */}}>
     {tucked&&!worldMode&&!chassisOpen&&<button type="button" className="tucked-pill" aria-label={`Resume ${tucked.label}`} title={`Reopen ${tucked.label} (tucked when you clicked the canvas)`} onClick={resumeTucked}>↶ {tucked.label}</button>}
     {!worldMode&&wr&&!chassisOpen&&<nav className="world-arrival-mobile" aria-label="You are here"><span className="crumb-world"><button type="button" onClick={worldCrumbs[0]?.run}>← World</button></span><span title={wr.siteName}>{wr.siteName}{wr.zone?` · ${wr.zone}`:''}{crumbSel?` · ${crumbSel.name}`:''}</span></nav>}
-    {hover&&quickTools&&!connecting&&!chassisOpen&&!(selToolbar&&sel&&hover.id===sel.id)&&<HoverTools
+    {hover&&quickTools&&!connecting&&!chassisOpen&&<HoverTools
      board={board}
      anchor={hover}
      stageWidth={stageWidth}

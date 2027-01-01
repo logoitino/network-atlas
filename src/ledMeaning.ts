@@ -178,7 +178,6 @@ function deviceRows(d:Device,name:string):LedRow[]|undefined{
  if(isPowerShelf(d))return (SHELF as Record<string,LedRow[]>)[name];
  if(isPdu(d)&&/^STATUS$/.test(name))return PDU;
 }
-export const DEVICE_LED_TABLES={PA,FORTI,AP,PHONE,PDU,SHELF,NIC};
 
 /* ───────────── port LEDs ───────────── */
 const P_OFF=R('off','off',0,'No link on this port.','No carrier: nothing plugged in, the far end is off or shut, a bad cable / optic, or a speed/FEC mismatch.',['Nothing connected','Far end off or shut down','Cable or optic fault','Speed / FEC / media mismatch'],['Check the cable and the far end','show interfaces status / transceiver detail']);

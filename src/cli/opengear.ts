@@ -4,13 +4,14 @@
    go to the device's CLI exactly as on its own console tab (AAA login, setup dialog …), until `~.` or Ctrl+] q.
    Port settings (baud, label) live in net.ogPorts; a baud rate different from the target console's garbles output. */
 import type {Board,Device} from '../board.ts';
+import {isPlugged as linkOn} from '../shared/ports.ts';
 import type {NetRuntime} from '../net/types.ts';
 import type {CliSession,CliResult} from './ios.ts';
 import {hostLabel,extOf,patchDevice,isIp,flavorOf} from './common.ts';
 import {serviceCables,servicePorts} from '../service.ts';
 import {runningImage} from './firmware.ts';
 import {ports} from '../board.ts';
-const linkOn=(b:Board,d:Device,p:string)=>b.cables.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p));
+
 const macOfOg=(d:Device,nm:string)=>{let h=0;for(const ch of d.id+nm)h=(h*31+ch.charCodeAt(0))>>>0;return ['00:13:c6',((h>>>16)&255).toString(16).padStart(2,'0'),((h>>>8)&255).toString(16).padStart(2,'0'),(h&255).toString(16).padStart(2,'0')].join(':');};
 
 type OgPort={label?:string;baud?:number;mode?:string};

@@ -5,7 +5,7 @@
    igmpSnoopingGroups / pimNeighbors and never invent state. */
 import type {DeepApi} from './deep45bgp.ts';
 type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
-const rt=(c:Any,fn:string,...a:Any[])=>{const f=(c.rt as Any)?.[fn];if(!f)return undefined;try{return f.call(c.rt,c.b,c.d.id,...a);}catch{return undefined;}};
+export const rt=(c:Any,fn:string,...a:Any[])=>{const f=(c.rt as Any)?.[fn];if(!f)return undefined;try{return f.call(c.rt,c.b,c.d.id,...a);}catch{return undefined;}};
 const METH=/^(group \S+|local|none|default)( (group \S+|local|none))*$/;
 const MC=/^2(2[4-9]|3\d)\.\d+\.\d+\.\d+$/;
 

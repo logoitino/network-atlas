@@ -5,6 +5,7 @@
    (topology, addressing, cabling, configuration, checks) is DERIVED from the planned board so the guide can never disagree
    with the network it builds. */
 import type {Board,Device} from '../board.ts';
+import {merakiWans as mxWans} from '../shared/ports.ts';
 import {planScenario,scenarioInfo,SCENARIO_IDS,type ScenarioId} from '../planner/index.ts';
 import type {Plan} from '../planner/types.ts';
 import {deviceModelLabel} from '../references.ts';
@@ -295,7 +296,7 @@ const sdwanOk=(id:string)=>(b:Board)=>{const d=b.devices.find(x=>x.id===id);cons
  if(!sw.rules.length)return {ok:false,detail:`${d!.name}: no rule steers voice yet`};
  return {ok:true,detail:`${d!.name}: ${sw.members.length} members, health check "${sw.healthChecks[0].name}", ${sw.rules.length} rule(s)`};};
 /** The two WAN ports of a Meraki MX (printed Internet 1/2), else its first two ports — as the dashboard page picks them. */
-function mxWans(d:Device):[string,string]{const ps=ports(d),named=ps.filter(p=>/internet|wan/i.test(portDisplayName(d,p,'long')));const two=(named.length>=2?named:ps).slice(0,2);return [two[0]??'Cu1',two[1]??two[0]??'Cu2'];}
+
 /** Real SD-WAN steps for FortiGate and Meraki MX branch edges (Cisco branches already steer with IP SLA + tracked routes). */
 export function sdwanSteps(b:Board):{covers:string;step:GuideStep}[]{
  const out:{covers:string;step:GuideStep}[]=[],HQ='10.255.0.1';

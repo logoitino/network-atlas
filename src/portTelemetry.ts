@@ -1,4 +1,5 @@
 import {at,portMedium,carrier,deviceUnits,medium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
+import {h32 as hash} from './shared/text.ts';
 import {portDisplayName} from './portNames.ts';
 import {deviceOnline,linkDetail,portOptic,psuBays,psuPair,hasDualPsu,fibrePathVerdict} from './hardware.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
@@ -31,7 +32,7 @@ export type PortStat={
  mac:string;lastChange:string;flaps:number;
 };
 
-export function hash(s:string){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+export {hash};
 const frac=(s:string)=>hash(s)/4294967296;
 /** Locally administered (02:…) MACs: realistic format, never a real vendor OUI. */
 /* Burned-in addresses use the device vendor's OUI (registered per board by the topology build; the vendor resolver is

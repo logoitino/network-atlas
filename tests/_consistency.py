@@ -32,13 +32,13 @@ def run(b, Lab, ART):
     chrome = lambda: pg.evaluate("['.builder-bar','[role=menubar]','.tool-rail','.device-tray','.workspaces'].map(s=>{const e=document.querySelector(s);if(!e)return null;const r=e.getBoundingClientRect();return [s,Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]})")
     vt = lambda: pg.evaluate("(window.__atlasViewChanges||{n:0}).n")
     # 2D map: buttons, breadcrumb
-    buttons_ok(pg, '2D map'); assert crumbs(pg)[:2] == ['Network Builder', '2D map'], crumbs(pg)
+    buttons_ok(pg, '2D map'); assert crumbs(pg)[:1] in ([], ['2D map']), crumbs(pg)
     n0 = vt()
     L.select_device('access-1'); pg.wait_for_timeout(1500); vb = pg.locator('svg.builder-diagram').get_attribute('viewBox'); c2d = chrome()
     assert 'access-1' in crumbs(pg), crumbs(pg)
     # Diagram / 3D: through the shared transition, chrome does not move, selection kept, breadcrumb follows
-    L.view('diagram'); pg.wait_for_timeout(700); assert vt() > n0; assert crumbs(pg)[1] == 'Diagram', crumbs(pg); buttons_ok(pg, 'Diagram')
-    L.view('3d'); pg.wait_for_timeout(1800); assert crumbs(pg)[1] == '3D bench', crumbs(pg); buttons_ok(pg, '3D')
+    L.view('diagram'); pg.wait_for_timeout(700); assert vt() > n0; assert crumbs(pg)[0] == 'Diagram', crumbs(pg); buttons_ok(pg, 'Diagram')
+    L.view('3d'); pg.wait_for_timeout(1800); assert crumbs(pg)[0] == '3D bench', crumbs(pg); buttons_ok(pg, '3D')
     for a, z in zip(c2d, chrome()):
         if a and z and a[0] != '.tool-rail': assert a == z, ('chrome moved between 2D and 3D', a, z)
     L.view('2d'); pg.wait_for_timeout(700)
@@ -46,7 +46,7 @@ def run(b, Lab, ART):
     assert pg.locator('svg.builder-diagram').get_attribute('viewBox') == vb, '2D camera survives the round trip'
     # Data Center and back: page change through the transition, breadcrumb, selection kept
     n1 = vt(); pg.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Data Center').click(); pg.wait_for_timeout(1500)
-    assert vt() > n1 and crumbs(pg)[0] == 'Data Center', crumbs(pg); buttons_ok(pg, 'Data Center')
+    assert vt() > n1 and crumbs(pg)[0].startswith('Rack elevation'), crumbs(pg); buttons_ok(pg, 'Data Center')
     pg.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Network Builder').click(); pg.wait_for_timeout(1200)
     assert 'access-1' in crumbs(pg), ('selection survives Network ↔ DC', crumbs(pg))
     # v44 QA P1-1: the camera survives. v77: a camera that was a fit is a fit again when the map's box is another one (the Configure panel closed beside the open CLI)

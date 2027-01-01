@@ -28,7 +28,7 @@ const COVERING:readonly ToolOverlay[]=['contextMenu','path','failureLab','aiJob'
 /** A view switch keeps the dock and the instrument (the same board): only armed tools and the covering panels go. */
 const VIEW_LIGHT:readonly ToolOverlay[]=['pendingCable','autoCable','toolMode','heldOptic','portSel',...COVERING];
 
-/* Simulation playback lives in the dock: in Simulation mode its Simulation tab and its PDUs / Scenarios tab (the captured frames and the
+/* Simulation playback lives in the dock: in Simulation mode its Playback tab and its PDUs / Scenarios tab (the captured frames and the
    scenario list) stay; before 2026-12-13 a lab load closed the dock on PDUs / Scenarios (HANDOFF task 0 'Still open') */
 export const simKeeps=(s:{dockTab:DockTab;simMode:'realtime'|'simulation'})=>s.simMode==='simulation'&&(s.dockTab==='sim'||s.dockTab==='pdus');
 export function dismissFor(kind:SwitchKind,s:{dockOpen:boolean;dockTab:DockTab;simMode:'realtime'|'simulation'}):{overlays:ToolOverlay[];closeDock:boolean;learnPanels:boolean;closeExercisePanel:boolean;forgetTicket:boolean}{
@@ -72,7 +72,7 @@ export const FRONT_PANELS=[...TOOL_PANELS,...LEARN_FRONT] as const;
 export type FrontPanel=typeof FRONT_PANELS[number];
 export type DockMode='docked'|'minimized'|'floating';
 /** What opening `opened` puts away. A panel: every other panel, and a floating dock is minimized unless the panel was opened from
-    inside it (Explain from an Events line) or it is the Simulation tab in Simulation mode (playback lives there). An instrument or a
+    inside it (Explain from an Events line) or it is the Playback tab in Simulation mode (playback lives there). An instrument or a
     dock tab opened from outside the dock: every tool panel (from inside the dock, e.g. its own instrument picker: nothing); the learning panels stay (they sit above a docked dock). The exercise
     panel, Configure and a docked dock are never put away: a panel is drawn in front of the exercise panel and above the dock. */
 export function frontFor(opened:FrontPanel|'instrument'|'dock',s:{dockOpen:boolean;dockMode:DockMode|null;dockTab:DockTab;simMode:'realtime'|'simulation';fromDock:boolean}):{close:FrontPanel[];minimizeDock:boolean}{

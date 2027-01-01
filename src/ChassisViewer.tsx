@@ -1,4 +1,5 @@
 import {SPRING,springAt,springDuration} from './motion/index';
+import {isPlugged as cableAtPort} from './shared/ports.ts';
 import {attach3dContext,emit3dSelect} from './motion/scene3dEvents';
 import {tactileTick,onTactileWake} from './graphics/tactile';
 import {studioStage,type StudioStage} from './graphics/studioStage';
@@ -21,7 +22,7 @@ import {physicalPortPositions} from './physicalPorts';
 import {equipmentCategories} from './tool-categories';
 import {at,cableLabel,carrier,ports,type Board,type Device} from './board';
 import {hardwareCoach,hasDualPsu,portOptic,psuPair,transceivers,opticsForPort,type OpticKind,psuBays} from './hardware';
-const cableAtPort=(b:Board,d:Device,p:string)=>b.cables.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p));
+
 
 type View='orbit'|'front'|'left'|'right'|'rear'|'top'|'bottom'|'focus';
 type Category='all'|'ports'|'modules'|'internals'|'power';

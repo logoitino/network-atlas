@@ -3,6 +3,8 @@
 > **Text must be readable.** A pass that touches a screen, a panel or a colour runs `python3 tests/readable-text.py` (about 30 minutes; `ATLAS_ONLY=<text>` for one screen) and it must say `all text is readable`. Run it again with `ATLAS_THEME=dark` for the dark look. Write plain light colours: the build makes the dark ones. A light panel sets both the background and the text colour of its buttons.
 
 
+> **Every action has one home.** Before adding a button, a menu entry or a helper, read `docs/UI-STRUCTURE.md`. Every pass runs `tests/one-home.test.ts` (part of `npm test`) and `python3 tests/one-home.py`. They must say `each action has one home`. Merge a repeat; add an exception only with its reason.
+
 This plan turns ongoing improvement of Network Atlas into a deterministic, measurable daily loop across **every device in the catalog (`179` specs in `src/specs/index.ts`, grouped into 14 device days in `src/deviceRotation.ts`, followed by 4 module days, a 6-day exam section and 7 learning days)**, **every vendor CLI OS (`24` active CLI flavors across `129` selectable models)**, **two-way UI reflection**, and **Apple-grade UX & memorable learning**.
 
 ---

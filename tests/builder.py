@@ -725,7 +725,7 @@ def assistant_health(page):
   page.wait_for_timeout(100)
  assert 'Cu1' not in next(d for d in snap()['devices'] if d['id']==r['id'])['disabled']
  page.screenshot(path=str(ART/'atlas-v23-health.png'))
- a.get_by_role('tab',name='My skills').click();expect(a.locator('.sk-recs li').first).to_be_visible()
+ page.keyboard.press('Alt+l');a=page.get_by_role('dialog',name='Assistant');a.get_by_role('tab',name='My skills').click();expect(a.locator('.sk-recs li').first).to_be_visible()
  assert not errors,errors
 
 

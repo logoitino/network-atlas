@@ -1,14 +1,9 @@
 import type {Exercise} from './types.ts';
 import {pass,fail,problems,reach,runCfg,type ExerciseModule} from './kit.ts';
-import {ccieEiPreset} from '../cciePreset.ts';
+import {ccieEiPreset,runCmds as applyCli} from '../cciePreset.ts';
 import {runLiveCli,initialCli} from '../manage.ts';
 import type {Board} from '../board.ts';
 
-function applyCli(b0:Board,id:string,lines:string[]):Board{
- let b=b0,s=initialCli;
- for(const l of lines){const r=runLiveCli(b,id,s,l);b=r.board;s=r.session;}
- return b;
-}
 
 export const exercise:Exercise={
  id:'ccie-ei-capstone',

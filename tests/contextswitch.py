@@ -23,10 +23,10 @@ def certifier(L):
     expect(L.page.get_by_role('region', name='Cable certifier')).to_be_visible()
 
 def auto_checked(L):
-    """Insert ▸ Automatic cable's check mark (the tray tile is only shown on the Cables shelf)"""
+    """Insert ▸ Cable ▸ Automatic's check mark (the tray tile is only shown on the Cables shelf)"""
     L.page.get_by_role('menubar', name='Builder menu').get_by_role('menuitem', name='Insert', exact=True).click()
-    v = L.page.locator('.menu-list').last.get_by_role('menuitem', name='Automatic cable', exact=True).get_attribute('aria-checked')
-    L.page.keyboard.press('Escape'); L.page.wait_for_timeout(150); return v
+    L.page.locator('.menu-list').last.get_by_role('menuitem', name='Cable', exact=True).click(); v = L.page.locator('.menu-list').last.get_by_role('menuitem', name='Automatic (picks the right cable)', exact=True).get_attribute('aria-checked')
+    L.page.keyboard.press('Escape'); L.page.keyboard.press('Escape'); L.page.wait_for_timeout(150); return v
 
 def exercise_in_front(pg, why):
     panel = pg.get_by_role('dialog', name='Exercise panel'); expect(panel.locator('.lg-tasks')).to_be_visible()

@@ -29,7 +29,7 @@ export function appliancePrompt(d:Device,s:CliSession):string{const f=flavorOf(d
  return s.mode==='user'?`${h}>`:`${h}#`;}
 const clientsOf=(b:Board,d:Device)=>{const ss=(extOf(d).ssids??[]).map(x=>x.name);return b.devices.filter(x=>x.net?.wifi&&(x.net.wifi.ap===d.id||(!x.net.wifi.ap&&ss.includes(x.net.wifi.ssid))));};
 const syncSsids=(n:ApExt)=>{n.ssids=Object.values(n.wlans??{}).filter(w=>w.enabled).map(w=>({name:w.ssid,vlan:w.vlan,security:w.security,...(w.psk?{psk:w.psk}:{}),...(w.ft?{ft:true}:{}),...(w.rrm?{rrm:true}:{}),...(w.btm?{btm:true}:{}),...(w.bandSteering!==undefined?{bandSteering:w.bandSteering}:{})})) as never;};
-const CH24=[1,6,11],CH5=[36,40,44,48,52,56,60,64,100,104,108,112,116,120,124,128,132,136,140,144,149,153,157,161,165];
+const CH5=[36,40,44,48,52,56,60,64,100,104,108,112,116,120,124,128,132,136,140,144,149,153,157,161,165];
 const radioSet=(n:ApExt,k:'ch24'|'ch5'|'txDbm',v:number|undefined)=>{const r={...((n as {radio?:Record<string,number>}).radio??{})};if(v===undefined)delete r[k];else r[k]=v;(n as {radio?:unknown}).radio=r;};
 export function runAppliance(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const f=flavorOf(d);const line=raw.trim().replace(/\s+/g,' ');const s:CliSession={...session,history:line?[...(session.history??[]),line].slice(-50):session.history};

@@ -1721,7 +1721,7 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .learn-pop{position:absolute;left:0;top:calc(100% + 4px);z-index:80;display:flex;flex-direction:column;min-width:200px;background:#fff;border:1px solid #cfd9de;border-radius:10px;box-shadow:0 14px 30px rgba(15,30,38,.25);padding:4px}
 .learn-pop button{text-align:left;border:0;background:none;color:#14232b;padding:8px 12px;font:500 13px system-ui,sans-serif;cursor:pointer;border-radius:7px}
 .learn-pop button:hover{background:#eef5f2}
-@media (max-width:600px){.learn-menu{display:none}.sel-chip,.breadcrumb{display:none}}
+@media (max-width:600px){.sel-chip,.breadcrumb{display:none}}
 .activity-badge{min-height:28px;padding:0 10px;border-radius:999px!important;border:1px solid #9fd3b8;background:#ecf8f3;color:#0b5f45;font:600 12px system-ui,sans-serif;white-space:nowrap;cursor:pointer}
 .fl-realgear{margin:4px 0;font-size:12px;color:#4f626b}.fl-realgear ul{margin:2px 0 0 16px;padding:0}.fl-realgear code{color:#3e525b;background:#f1f4f6}
 .status-toast{pointer-events:none;opacity:.96}

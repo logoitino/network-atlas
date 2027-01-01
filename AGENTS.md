@@ -33,6 +33,7 @@ scripts/run-browser-suite.sh [names…]   # Playwright browser suite → /tmp/at
 - **Don't rebuild while Ian's browser suite is running.** It tests `dist/` and the offline HTML, and a rebuild mid-run mixes versions.
 - **Auto-save throttle:** after more than 4 saves in one second, the next board change is saved 500 ms later (the `[board]` effect next to `flushSave` in `Builder.tsx`). Gestures also flush 40 ms after pointerup/keyup, and saves happen at once on blur, tab hide and unload. Browser tests that read `localStorage` straight after rapid edits must wait for the save.
 - **`src/Builder.tsx` is about 500 KB of TSX, and node tests can't import JSX.** Put testable logic in `.ts` modules (example: `src/deviceNames.ts`).
+- **One action, one home:** `docs/UI-STRUCTURE.md` says where every button, menu entry and shared helper belongs. `tests/one-home.test.ts` and `tests/one-home.py` fail on a repeat.
 - **Style:** dense one-line TypeScript, with comments that explain *why*. Match it.
 
 ## Team (Claude Code agents in `.claude/agents/`)

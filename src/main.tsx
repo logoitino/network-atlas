@@ -158,7 +158,7 @@ function LearnMenu({page,go,learn}:{page:LabPage;go:(p:LabPage)=>void;learn:(p:P
   if(it.kind==='bootcamp'){requestLearnScreen({kind:'bootcamp'});go('network');return;}
   setTheme(isDark()?'light':'dark');
  };
- return <div className="learn-menu" ref={ref}><button type="button" aria-haspopup="menu" aria-expanded={open} aria-pressed={learning} onClick={()=>setOpen(o=>!o)}>Learn ▾</button>
+ return <div className="learn-menu" ref={ref}><button type="button" aria-haspopup="menu" aria-expanded={open} aria-pressed={learning} onClick={()=>setOpen(o=>!o)}><span>Learn ▾</span></button>
   {open&&<div className="learn-pop" role="menu" aria-label="Learn">
    {LEARN_SECTIONS.map(sec=><div key={sec.stage} className="learn-group" role="group" aria-label={sec.stage}>
     <div className="learn-sec" role="presentation">{sec.stage}</div>

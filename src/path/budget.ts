@@ -64,7 +64,7 @@ export function reachCheck(m:Medium,speedMbps:number,lengthM:number,optic?:Optic
 }
 
 export const dbPerKm=(fibre:FibreType,nm:number)=>FIBRES[fibre].mode==='multi'?3.0:nm>=1500?0.25:nm>=1450?0.3:0.4;
-export const CONNECTOR_DB=LOSS_DEFAULTS.connectorDb,CONNECTOR_MAX_DB=0.75,MPO_DB=LOSS_DEFAULTS.mpoConnectorDb,MPO_LOW_DB=0.35,SPLICE_DB=LOSS_DEFAULTS.spliceDb;
+export const CONNECTOR_DB=LOSS_DEFAULTS.connectorDb,MPO_DB=LOSS_DEFAULTS.mpoConnectorDb,MPO_LOW_DB=0.35,SPLICE_DB=LOSS_DEFAULTS.spliceDb;
 export const SPLITTER_DB:Record<number,number>={2:3.7,4:7.3,8:10.5,16:13.8,32:17.5,64:21.0};
 export const DESIGN_MARGIN_DB=3;
 export type BudgetItem={label:string;db:number};

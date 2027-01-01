@@ -88,7 +88,6 @@ export const RACK_PDUS:Record<string,RackPdu>=Object.fromEntries(([
  {key:'servertech-pro3x-60',vendor:'Server Technology',model:'PRO3X 415 V 3Φ 60 A (HDOT Cx)',type:'switched',phases:3,volts:415,amps:60,c13:30,c19:12,kW:pduKw(3,415,60,true),approx:true},
  {key:'servertech-pro3x-32',vendor:'Server Technology',model:'PRO3X 415 V 3Φ 32 A',type:'switched',phases:3,volts:415,amps:32,c13:36,c19:6,kW:pduKw(3,415,32,false),approx:true},
 ] as RackPdu[]).map(p=>[p.key,p]));
-export const RACK_PDU_KEYS=Object.keys(RACK_PDUS);
 
 // ───────────────────────────── cooling
 export type CoolingType='crah-raised-floor'|'crah-slab'|'in-row'|'rdhx'|'dlc'|'immersion';
@@ -120,7 +119,6 @@ export const COOLING_UNITS:Record<string,CoolingUnit>=Object.fromEntries(([
  {key:'fanwall-400',vendor:'Generic',model:'Fan wall / air handler 400 kW',kind:'fan-wall',kW:400,cfm:60000,widthMm:6000,depthMm:1500},
  {key:'grc-iceraq',vendor:'GRC',model:'ICEraQ immersion tank 42U 200 kW',kind:'immersion',kW:200,widthMm:1100,depthMm:2400},
 ] as CoolingUnit[]).map(u=>[u.key,{...u,approx:true as const}]));
-export const COOLING_UNIT_KEYS=Object.keys(COOLING_UNITS);
 export type Chiller={key:string;label:string;tons:number;kW:number;kind:'air-cooled'|'water-cooled';cop:number;approx:true};
 export const CHILLERS:Chiller[]=[
  {key:'trane-cvhf-1000',label:'Trane CenTraVac CVHF 1000 t water-cooled centrifugal',tons:1000,kW:3517,kind:'water-cooled',cop:6.5,approx:true},
@@ -232,7 +230,6 @@ export const TRAY_FILL_MAX_PCT=50;
 export const TILE_AIRFLOW={25:{label:'25 % perforated tile',cfm:500,approx:true},56:{label:'56 % open grate',cfm:1500,approx:true}} as const;
 export type PerfOpenPct=keyof typeof TILE_AIRFLOW;
 /** Cable outside diameters (mm) for fill estimation. */
-export const CABLE_OD_MM:Record<string,number>={'LC-duplex':2*1.6,'MPO-12':3.0,'MPO-24':3.8,'trunk-48':6.5,'trunk-144':10.5,'trunk-288':14.5,cat6:6.1,cat6a:7.5,dac:5.5};
 
 // ───────────────────────────── optics (aligned with src/hardware.ts + src/optics.ts names)
 export type FormFactor='SFP'|'SFP+'|'SFP28'|'QSFP+'|'QSFP28'|'QSFP56'|'QSFP-DD'|'OSFP'|'OSFP1600';
@@ -311,7 +308,6 @@ export const OPTICS:Record<string,OpticSpec>=Object.fromEntries([
  O('osfp-800g-sr8','OSFP',800,'800G-SR8','OM4','MPO-16',100,850,15,1.9,{approx:true,notes:'MPO-16 APC, taken from 800GBASE-VR8 (secondary summary citing the Arista 800G Optics FAQ: OSFP-800G-VSR8; SR8 itself is not in it). APC does not mate a flat UPC MPO.'}),
  O('qsfpdd-800g-dr8','QSFP-DD',800,'800G-DR8','OS2','MPO-16',500,1311,16,3.0,{approx:true,notes:'MPO-16 APC (secondary summary citing the Arista 800G Optics FAQ: LPO-800G-DR8).'}),
 ].map(o=>[o.key,o]));
-export const OPTIC_KEYS=Object.keys(OPTICS);
 /** Catalogue optic for a simulator optic key (SR/LR/DAC + QSFP_OPTICS keys). */
 export function opticForSim(simKey:string,rateG?:number):OpticSpec|undefined{
  if(simKey==='SR')return rateG===10?OPTICS['sfp-10g-sr']:OPTICS['sfp28-25g-sr'];

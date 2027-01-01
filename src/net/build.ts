@@ -674,4 +674,3 @@ export function borderSteps(full:Board):BuildStep[]{const c=buildCtx(full),nb=ne
    cli:[{device:e.id,lines:cfgWrap(e,natCli(e,wan!.port,ins))}],verify:{device:e.id,command:VERIFY.nat[fl(e)]??'show ip nat translations'},
    apply:edit([e.id],g=>{const x=g(e.id),n=net(x);ifc(x,wan!.port).nat='outside';for(const i of ins)ifc(x,i.port).nat='inside';n.acls??={};n.acls['NAT']={type:'standard',rules:[{seq:10,action:'permit',src:'10.0.0.0',srcWild:'0.255.255.255'},{seq:20,action:'permit',src:'172.16.0.0',srcWild:'0.15.255.255'},{seq:30,action:'permit',src:'192.168.0.0',srcWild:'0.0.255.255'}]} as Acl;n.nat={...(n.nat??{}),overload:{acl:'NAT',iface:wan!.port}};})});}}
  return out;}
-export const _test={subnetOf,gwIp,ports};

@@ -81,7 +81,6 @@ export function runningImage(d:Device):FwImage|undefined{const r=fwState(d).runn
 /** short IOS-XE style version: 17.12.04 → 17.12.4 */
 export const shortVer=(v:string)=>v.replace(/\.0(\d)/g,'.$1');
 /** default storage location name */
-export const fsName=(d:Device)=>({nxos:'bootflash:',junos:'/var/tmp',eos:'flash:',aoscx:'primary'} as Record<string,string>)[fwFamily(d)]??'flash:';
 
 /** files on flash (factory set + files the user copied in) */
 export function flashFiles(d:Device):FwFile[]{const st=fwState(d);const run=runningImage(d);const f=fwFamily(d);const out:FwFile[]=[];

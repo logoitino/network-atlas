@@ -1,6 +1,7 @@
 /* Smart cable/port target suggestions and plain-English "where to use" guidance for every field instrument.
    Ranks faulted/down links first, then ISP/inter-site WAN links, then backbone uplinks, then access runs. Pure. */
 import type {Board} from '../board.ts';
+import {portNameOn as portShort} from '../shared/ports.ts';
 import {linkDetail} from '../hardware.ts';
 import {copperCategory} from '../linkRate.ts';
 import {fibreKindOf} from './instruments/index.ts';
@@ -29,7 +30,7 @@ export const INSTRUMENT_GUIDE:Record<string,{where:string;media:'copper'|'fiber'
 };
 
 const devName=(b:Board,id:string)=>b.devices.find(d=>d.id===id)?.name??id;
-const portShort=(b:Board,devId:string,port:string)=>{const d=b.devices.find(x=>x.id===devId);return d?portTitle(d,port):port;};
+
 
 /** Rank the best live cables on the board to test with a copper, fiber, or universal instrument. */
 export function suggestInstrumentTargets(board:Board,media:'copper'|'fiber'|'any',max=4):InstrumentSuggestion[]{

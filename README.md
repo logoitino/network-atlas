@@ -2,6 +2,19 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v85 — One home for everything
+
+The app had grown two Learn menus, labs in three places, three buttons for the same PDF, and two health checks. Now each action has one place, and a check keeps it that way.
+
+- **Learn ▾ is the one list of what to study**, on every screen and now on phones too. The menu bar's second Learn menu became a short **Help** menu.
+- **Labs holds every ready-made lab and guided build.** They are no longer also in File and in the device tray.
+- **Health check joined Check my setup** as its second tab.
+- **The four steps open the build tools**, so Show tools appears only where the steps do not fit.
+- **Project Studio:** one switch between Studio and Floor Plans, one set of estimate exports, one way to the next step.
+- **The trail** starts inside the workspace instead of repeating the lit tab. The dock's Simulation tab is now **Playback**, so it is not confused with the Simulation mode.
+- **Code:** small helpers that were copied across files live once in `src/shared/`; unused functions, tables and imports are gone.
+- **The checks:** `tests/one-home.test.ts` reads the code on every test run. `tests/one-home.py` presses every menu entry and button and fails when two do the same thing. Rules: `docs/UI-STRUCTURE.md`.
+
 ## v84 — Live Ops: Auvik-Style Network Discovery & Auto-Map (Dec 31, 2026)
 
 Ian: "i want this application to be like auvik where it can map a network by allowing auvik to gain access… build a good relation between our new auvik side of the platform which uses the network builder tool but may need separation from the whole learning side of things."

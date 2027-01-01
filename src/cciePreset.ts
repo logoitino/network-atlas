@@ -18,7 +18,7 @@ function mkDev(id:string,kind:Device['kind'],name:string,x:number,y:number,model
 function mkWire(id:string,a:string,ap:string,z:string,zp:string,type:CableType):Cable{
  return {id,a:{device:a,port:ap},b:{device:z,port:zp},media:CABLE_TYPES[type].media,type};
 }
-function runCmds(b0:Board,id:string,lines:string[]):Board{
+export function runCmds(b0:Board,id:string,lines:string[]):Board{
  let b=b0,s=initialCli;
  for(const l of lines){const r=runLiveCli(b,id,s,l);b=r.board;s=r.session;}
  return b;

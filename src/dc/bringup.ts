@@ -113,7 +113,6 @@ const TESTS:Record<string,{label:string;criteria:string;run:TestFn}>={
  handover:{label:'Handover package',criteria:'Every previous stage complete; design summary, cable schedule, test records and as-built issued to operations.',
   run:(b,id)=>{const md=dcSummary(b,id);return {pass:md.length>0,details:[`✓ Design summary generated (${md.split('\n').length} lines)`,`✓ Cable schedule: ${cableSchedule(b,id).rows.length} cables`,'✓ Test records attached (this checklist)']};}},
 };
-export const BRINGUP_TESTS=Object.fromEntries(Object.entries(TESTS).map(([k,v])=>[k,{label:v.label,criteria:v.criteria}]));
 /** Run a commissioning test, record the result in the model (with the design fingerprint) and return the new board. */
 export function runBringupTest(board:Board,siteId:string,testId:string,now=Date.now()):{board:Board;pass:boolean;details:string[]}{
  const m=readDc(dcSite(board,siteId)),T=TESTS[testId];if(!m||!T)return {board,pass:false,details:['Unknown test']};

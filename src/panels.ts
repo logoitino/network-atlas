@@ -274,7 +274,7 @@ function serviceButtons(d:D,s:PanelSpec):Extra[]{
 export const JACK_MM:Record<string,[number,number]>={RJ45:[11.7,13.5],management:[11.7,13.5],SFP:[14,8.6],'SFP+':[14,8.6],SFP28:[14,8.6],SFP56:[14,8.6],PON:[14,8.6],
  QSFP:[18.4,8.6],'QSFP+':[18.4,8.6],QSFP28:[18.4,8.6],QSFP56:[18.4,8.6],'QSFP-DD':[18.75,8.6],OSFP:[22.6,13],OSFP1600:[22.6,13],STACK:[18.4,8.6],LC:[12.7,9.5],MPO:[12.6,7.6],USB:[12,4.5]};
 /** Panel units per mm on both axes (340 units = 482.6 mm): jacks keep their true shape in the uniformly-scaled 2D view. */
-export const UNIT_MM=RACK_FACE_W/482.6,UNIT_X=UNIT_MM,UNIT_Y=UNIT_MM;
+export const UNIT_MM=RACK_FACE_W/482.6;
 const realSize=(j:Jack):[number,number]|undefined=>{if(j.type==='blank')return;const mm=j.type==='usb'?(/mini|micro|type-c|usb-c/i.test(j.label)?[7,3.5] as [number,number]:JACK_MM.USB):JACK_MM[j.conn as string];if(!mm)return;
  // Cages mounted on their side (2RU 64 × OSFP: vertical cages in two rows of 32) keep that orientation.
  const portrait=j.h>j.w*1.15,rot=j.type!=='rj45'&&portrait&&mm[0]>mm[1];return rot?[mm[1]*UNIT_MM,mm[0]*UNIT_MM]:[mm[0]*UNIT_MM,mm[1]*UNIT_MM];};

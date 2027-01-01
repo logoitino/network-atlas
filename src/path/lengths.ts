@@ -49,7 +49,7 @@ export const RACK_PITCH_M=0.6,VERTICAL_DROP_M=1.2,ROW_PITCH_M=2.4;
 export const HOME_MAX_RUN_M=40;
 /** Map distance only counts as a cable length beyond this (deliberate over-length scenarios); below it, typical lengths. */
 export const MAP_OVERLENGTH_M=90;
-export const TIA_PERMANENT_LINK_M=90,TIA_CORDS_M=10,TIA_CHANNEL_M=100;
+export const TIA_PERMANENT_LINK_M=90,TIA_CHANNEL_M=100;
 /** Default outside-plant route length when site geometry is absent (assumption, by environment). */
 export const DEFAULT_OSP_M:Record<Environment,number>={home:1500,office:2500,campus:4000,datacenter:8000};
 

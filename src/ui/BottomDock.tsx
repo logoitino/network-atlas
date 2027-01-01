@@ -17,7 +17,7 @@ import {dockStartHeight} from './cliDock.ts';
     Console · Check results. Resizable by its top edge; it sits below the map (never over its centre). */
 export type DockTab='events'|'sim'|'pdus'|'console'|'check'|'tools';
 /* v77: the CLI comes first. It is what the panel opens on, and the bar stays pinned at the bottom when it is minimized */
-const TABS:[DockTab,string][]=[['console','CLI'],['events','Events'],['sim','Simulation'],['pdus','PDUs / Scenarios'],['check','Check results'],['tools','Test & tools']];
+const TABS:[DockTab,string][]=[['console','CLI'],['events','Events'],['sim','Playback'],['pdus','PDUs / Scenarios'],['check','Check results'],['tools','Test & tools']];
 /** the restore request already carried out: a dock that remounts (the 3D hardware view closed) keeps the state it was left in */
 let restored=0;
 

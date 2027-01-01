@@ -34,7 +34,7 @@ for(const [k,v] of Object.entries({'archer-ax55':'router','nokia-g-010g-p':'rout
 
 /** PD draw (watts at the device, from each vendor's data sheet). Budgets use the PSE class power these fall into —
     see src/planner/poe.ts; a camera with no data sheet is treated as a generic 802.3af class 3 device. */
-const AP_W=PD_W,PHONE_W=PD_W['cp-8841'],CAMERA_W=13;
+const AP_W=PD_W,PHONE_W=PD_W['cp-8841'];
 /** Where each AP's draw comes from (audit A303, A305): a data sheet, or a figure to confirm before ordering. */
 const AP_W_SOURCE:Record<string,string>={cw9166i:'Cisco data sheet (802.3at: 25.5 W; up to 30.5 W on 802.3bt/UPOE)','u6-pro':'Ubiquiti community guidance — confirm against the data sheet','ap-635':'vendor figure — confirm against the HPE Aruba data sheet','fap-231f':'vendor figure — confirm against the Fortinet data sheet'};
 /** IP camera for a vendor and its PoE draw: a catalog camera's datasheet PD class/watts (UniFi G5), else a generic

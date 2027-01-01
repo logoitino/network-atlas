@@ -223,5 +223,4 @@ export const BOOTCAMP_TRACKS:readonly BootcampTrackSpec[]=[
  },
 ];
 
-export const BOOTCAMP_TRACK_IDS=BOOTCAMP_TRACKS.map(t=>t.id) as readonly BootcampTrackId[];
 export const bootcampTrack=(id:string):BootcampTrackSpec|undefined=>BOOTCAMP_TRACKS.find(t=>t.id===id);

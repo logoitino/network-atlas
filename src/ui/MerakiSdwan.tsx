@@ -3,6 +3,7 @@
    balance), performance classes (latency / jitter / loss), and the uplink health-check target. Writes net.sdwan with
    vendor 'meraki'; status comes from the engine (rt.sdwanStatus). */
 import {useMemo,useState} from 'react';
+import {merakiWans} from '../shared/ports.ts';
 import {ports,type Board,type Device} from '../board';
 import type {NetConfig,Sdwan,SdwanRule,SdwanSla} from '../net/types';
 import type {NetRuntime} from '../net/types';
@@ -17,10 +18,6 @@ const BUILTIN:{name:string;sla:Omit<SdwanSla,'id'>}[]=[{name:'VoIP',sla:{latency
 type Pref={cls:string;policy:'wan1'|'wan2'|'load-balance';failover:boolean;slaId?:number};
 
 /** The MX's two Internet ports (printed "Internet 1/2" or "WAN 1/2"), else the first two ports. */
-export function merakiWans(d:Device):[string,string]{
- const ps=ports(d),named=ps.filter(p=>/internet|wan/i.test(portDisplayName(d,p,'long')));const two=(named.length>=2?named:ps).slice(0,2);
- return [two[0]??'Cu1',two[1]??two[0]??'Cu2'];
-}
 /** Meraki MX security appliances only (MX64 / MX68 / MX85 / MX105 …) — never Juniper's MX routers (MX204, MX480): the
     model family / vendor decides, not the model number. */
 export function isMerakiMx(d:Device):boolean{

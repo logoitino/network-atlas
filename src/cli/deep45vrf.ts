@@ -6,11 +6,12 @@
    ospfVrfs, bgp.vrfs, bgp.vpnv4, ifaces[].mpls, ldp. */
 import type {DeepApi} from './deep45bgp.ts';
 import {showIpRoute} from './show.ts';
+import {rt} from './deep45nac.ts';
 type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const RD=/^(\d{1,10}:\d{1,10}|\d+\.\d+\.\d+\.\d+:\d{1,5}|auto)$/;
 const kindOf=(c:Any):string[]=>String(c.s.cobj??'').split(':');
 export const deepVrfPrompt=(cobj:string|undefined)=>{const k=String(cobj??'').split(':');return k[0]==='vrfdef'?(k[2]==='af'?'(config-vrf-af)#':'(config-vrf)#'):k[0]==='ospfvrf'?'(config-router)#':k[0]==='ldp'?'(config-ldp)#':undefined;};
-const rt=(c:Any,fn:string,...a:Any[])=>{const f=(c.rt as Any)?.[fn];if(!f)return undefined;try{return f.call(c.rt,c.b,c.d.id,...a);}catch{return undefined;}};
+
 
 export function registerDeepVrf(A:DeepApi){const {confG,ifG,execG,xG,bgpG,edit,ok,caretFor}=A;
  /* A045: VPN labels per prefix by default; one label per VRF with the IOS-XE global knob */
