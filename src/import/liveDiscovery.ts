@@ -5,7 +5,7 @@
  *  (stripping credentials/passwords, honoring `no ip routing`, reporting any dropped config blocks),
  *  and produces a 100% valid, immediately simulatable Network Atlas `Board` tagged for Live Ops mode. */
 
-import {parseBoard,ports,type Board,type CableType,type Device,type Kind,type PortProfile} from '../board.ts';
+import {carrier,parseBoard,ports,type Board,type CableType,type Device,type Kind,type PortProfile} from '../board.ts';
 import {cliName,flavorOf} from '../cli/common.ts';
 import {consoleStartCli,runLiveCli} from '../manage.ts';
 import {createNetRuntime} from '../net/engine.ts';
@@ -35,6 +35,8 @@ export type DiscoveredInterface={
  allowedVlans?:number[];
  nativeVlan?:number;
  description?:string;
+ /** parsed transceiver hint (e.g. 'lr', 'er', 'zr', 'sr') so single-mode links get OS2 fiber */
+ transceiver?:string;
 };
 
 export type DiscoveredDevice={
@@ -200,9 +202,15 @@ function hasNetworkSignal(chunk:string):boolean{
  return /(?:^\s*(?:hostname\s+[A-Za-z0-9._-]+\s*$|Hostname\s*:\s*\S+|set system host-name\s+\S+|interface\s+(?:Vlan|Loopback|Port-channel|Gigabit|TenGigabit|FastEthernet|Ethernet|Gi|Te|Fa|Eth|1\/1\/|ge-|xe-|et-)|vlan\s+[\d,-]+\s*$|router\s+(?:ospf|bgp|vrrp|eigrp|isis)\b|ip route\s+\d|ip routing\s*$|no ip routing\s*$|set\s+(?:interfaces|vlans|protocols|routing-options|security|firewall)\s+|switchport\s+(?:mode|access|trunk)\b|spanning-tree\s+|(?:ip\s+)?access-list\s+)|Device ID\s*:|System Name\s*[:=]|Local (?:Intf|Port|Interface)\b|LOCAL-PORT\s+CHASSIS-ID|Model\s+Number\s*[:=]|^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+[#>]\s*(?:show|terminal|no page|enable)\b|\S+\s+uptime\s+is\s+)/im.test(chunk);
 }
 
-/** Comprehensive secret/credential line detector across IOS, EOS, NX-OS, Junos & Aruba AOS-CX.
- *  Stripped BEFORE config replay AND NEVER echoed in warnings! */
-const SECRET_LINE_RE=/(?:^|\s)(?:username\s+\S+.*(?:secret|password)|enable\s+(?:secret|password)|password\s+\S+|secret\s+\S+|authentication-key\b|message-digest-key\b|standby\s+\d+\s+authentication\b|vrrp\s+\d+\s+authentication\b|key-string\b|pre-shared-key\b|crypto\s+isakmp\s+key\b|snmp-server\s+community\b|set\s+snmp\s+community\b|encrypted-password\b|plain-text-password\b|ascii-text\b|tacacs-server\s+key\b|radius-server\s+key\b|neighbor\s+\S+\s+password\b)/i;
+/** Fail-closed secret/credential detector across IOS, EOS, NX-OS, Junos & Aruba AOS-CX.
+ *  Matches ANY line containing a password, secret, key, PSK, SNMP community/user, auth credential, priv key,
+ *  or URL `user:pass@` — with a short explicit safe list — stripped BEFORE config replay AND NEVER echoed in warnings! */
+const SECRET_SAFE_RE=/^\s*(?:crypto\s+key\s+generate\s+rsa\b|(?:no\s+)?service\s+password-encryption\b|ip\s+ssh\b|login\s+local\b|transport\s+input\b|private-vlan\b|switchport\s+private-vlan\b|set\s+system\s+services\s+ssh\b)/i;
+const SECRET_LINE_RE=/(?:^|\s)(?:snmp-server\s+(?:community|host|user)\b|snmpv3\s+user\b|set\s+snmp\s+(?:community|v3)\b)|:\/\/[^/\s:@]+:[^/\s@]+@|\b(?:password|passwd|secret|chap-secret|key-string|pre-shared-key|shared-secret|passphrase|psk|community|authentication-key|message-digest-key|simple-password|encrypted-password|plain-text-password|ascii-text|auth|priv)\b\s+\S+|(?:^|\s)key\s+(?:0|5|6|7|8|9|md5|sha|ascii|hex)?\s*\S+|\b(?:standby|vrrp|glbp)\b.*\bauthentication\b/i;
+
+function isSecretLine(line:string):boolean{
+ return SECRET_LINE_RE.test(line)&&!SECRET_SAFE_RE.test(line);
+}
 
 /** Inner device splitter: splits multi-device pastes OR multi-device uploaded files on
  *  `hostname`, `set system host-name`, Juniper `Hostname:`, or prompt-name changes (`SW-A#` -> `SW-B#`, `admin@SW-A>` -> `admin@SW-B>`). */
@@ -293,7 +301,7 @@ function splitOwnVsNeighborText(chunk:string):{ownText:string;neighborText:strin
 }
 
 /** Extract clean replayable config lines from `ownText`, stripping ALL credentials/passwords/keys/communities
- *  and reporting EVERY unsupported top-level config block (filtering routine boilerplate like `service timestamps`). */
+ *  and reporting EVERY unsupported top-level config block (ignoring `show version` prose & routine boilerplate). */
 function extractConfigLines(ownText:string,vendor:DiscoveredVendor):{lines:string[];dropped:string[];credsStripped:boolean}{
  const rawLines=ownText.split('\n');
  const dropped=new Set<string>();
@@ -303,29 +311,39 @@ function extractConfigLines(ownText:string,vendor:DiscoveredVendor):{lines:strin
   for(const l of rawLines){
    const t=l.trim();
    if(!/^set\s+/i.test(t))continue;
-   if(SECRET_LINE_RE.test(t)){credsStripped=true;continue;}
+   if(isSecretLine(t)){credsStripped=true;continue;}
    kept.push(t);
   }
   return {lines:kept,dropped:[],credsStripped};
  }
 
  const BOILERPLATE_RE=/^(?:service\s+(?:timestamps|password-encryption|compress-config|pad|tcp-keepalives)|ip\s+forward-protocol|no\s+ip\s+(?:http|domain[- ]lookup|source-route)|no\s+aaa\s+new-model|no\s+service\s+|boot-(?:start|end)-marker|version\s+\d|end$|exit$|Building configuration|Current configuration|Last configuration|Using \d+ out of|transceiver\s+|hardware\s+|mac address-table|errdisable\s+recovery|line\s+con\s+0|line\s+aux\s+0|clock\s+timezone|system\s+mtu|spanning-tree\s+extend\s+system-id)/i;
- const SHOW_OUTPUT_RE=/^(?:Model\s+Number|Hardware|Product\s+Name|Model\s*[:=]|Hostname\s*[:=]|Total entries|show\s+|VLAN\s+Name|Interface\s+IP-Address|Interface\s+Address|Port\s+Name\s+Status|----+$|====+$|\S+\s+uptime\s+is\b|Cisco\s+|Arista\s+|HPE\s+|Juniper\s+|Junos:|Copyright|ROM:|System image|Processor|Compiled|Installed|Kernel\s+uptime|Switch\s+Ports|------|\*\s+\d+|Physical|Interface\s+Admin|LOCAL-PORT|LLDP\s+Neighbor|CDP\s+Neighbor)/i;
+ const SHOW_OUTPUT_RE=/^(?:Model\s+Number|Hardware|Product\s+Name|Model\s*[:=]|Hostname\s*[:=]|Total entries|show\s+|VLAN\s+Name|Interface\s+IP-Address|Interface\s+Address|Port\s+Name\s+Status|----+$|====+$|\S+\s+uptime\s+is\b|Cisco\s+|Arista\s+|HPE\s+|Juniper\s+|Junos:|Copyright|ROM:|System image|Processor|Compiled|Installed|Kernel\s+uptime|Switch\s+Ports|------|\*\s+\d+|Physical|Interface\s+Admin|LOCAL-PORT|LLDP\s+Neighbor|CDP\s+Neighbor|Technical\s+Support:|Last\s+reload|Serial\s+number:|System\s+serial|License|Uptime:|Memory:|Flash:|Ethernet\s+interfaces|Virtual\s+Ethernet|Software\s+image)/i;
 
  const out:string[]=[];
  let inBlock=false;
  let skippingBlock=false;
+ let inShowNonConfig=false;
  for(const raw of rawLines){
   const t=raw.trim();
   if(!t||t.startsWith('#'))continue;
-  if(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+[#>]\s*(?:show|terminal|no page|enable)\b/i.test(t)){inBlock=false;skippingBlock=false;continue;}
-  if(SHOW_OUTPUT_RE.test(t))continue;
+  const pShow=t.match(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+[#>]\s*(?:show\s+(.+)|terminal|no page|enable)\b/i);
+  if(pShow){
+   inBlock=false;skippingBlock=false;
+   inShowNonConfig=Boolean(pShow[1]&&!/^(?:running-config|run\b|startup-config|configuration\b)/i.test(pShow[1]));
+   continue;
+  }
+  if(/^Building configuration|^Current configuration|^hostname\s+\S+/i.test(t))inShowNonConfig=false;
+  if(SHOW_OUTPUT_RE.test(t)){
+   if(/^(?:Cisco IOS|Arista DCS|HPE ArubaOS|Cisco Nexus)/i.test(t))inShowNonConfig=true;
+   continue;
+  }
   if(/^\d{1,4}\s+[A-Za-z0-9_-]{2,32}\s+(?:active|act\/unsup)\b/i.test(t))continue;
   if(/^(?:Vlan|Loopback|GigabitEthernet|TenGigabitEthernet|FastEthernet|Ethernet|Gi|Te|Fa|Eth|1\/1\/|ge-|xe-|irb)\S*\s+\d+\.\d+\.\d+\.\d+\s+(?:YES|NO|up|down)/i.test(t))continue;
-  if(t==='!'){inBlock=false;skippingBlock=false;out.push('!');continue;}
+  if(t==='!'){inBlock=false;skippingBlock=false;inShowNonConfig=false;out.push('!');continue;}
 
-  // Security: strip EVERY credential, password, PSK, OSPF/HSRP auth key & SNMP community BEFORE replay or warnings!
-  if(SECRET_LINE_RE.test(t)){
+  // Security: strip EVERY credential, password, PSK, OSPF/HSRP/GLBP auth key, SNMP community/user & URL user:pass!
+  if(isSecretLine(t)){
    credsStripped=true;
    continue;
   }
@@ -335,10 +353,11 @@ function extractConfigLines(ownText:string,vendor:DiscoveredVendor):{lines:strin
    if(BOILERPLATE_RE.test(t)){inBlock=false;skippingBlock=true;continue;}
    const isSupportedTop=/^(?:hostname|ip domain|dns domain|ip ssh|crypto key|vlan\s+[\d,-]+|interface\s+|router\s+(?:ospf|bgp|vrrp)|(?:no\s+)?ip routing|ip route\s+|ip default-gateway|ip nat\s+|ip dhcp (?:pool|excluded-address)|ip access-list|access-list|spanning-tree|ntp |logging |line vty|vrrp |no\s+spanning-tree|no\s+ip\s+route)/i.test(t);
    if(isSupportedTop){
+    inShowNonConfig=false;
     inBlock=true;skippingBlock=false;
     out.push(raw);
-   }else if(/^[a-z][a-z0-9-]+(?:\s+\S+)+$/i.test(t)&&!/^(?:%|Error|Invalid|Unrecognized|Note:|Tip:)/i.test(t)){
-    // Report EVERY unsupported top-level config statement (EIGRP, IS-IS, VRF, IPv6, object-group, monitor session, etc.)!
+   }else if(!inShowNonConfig&&/^[a-z][a-z0-9-]+(?:\s+\S+)+$/i.test(t)&&!/^(?:%|Error|Invalid|Unrecognized|Note:|Tip:)/i.test(t)&&!/:$/.test(t.split(/\s+/)[0])){
+    // Report EVERY unsupported top-level config statement (EIGRP, IS-IS, VRF, IPv6, object-group, monitor session, etc.), skipping show-version `Key: Value` prose!
     inBlock=false;skippingBlock=true;
     const kw=t.split(/\s+/).slice(0,2).join(' ');
     dropped.add(kw);
@@ -556,6 +575,8 @@ function parseCliChunk(chunk:string,idx:number):DiscoveredDevice|null{
     curIf.nativeVlan=Number(m[1]);
    }else if((m=t.match(/^description\s+(.+)$/i))){
     curIf.description=m[1].trim();
+   }else if((m=t.match(/^transceiver\s+(\S+)/i))){
+    curIf.transceiver=m[1].trim().toLowerCase();
    }
   }
  }
@@ -611,7 +632,9 @@ function pickFallbackBoardPort(dev:Device,used:Set<string>,hint:string,wantFiber
  return all[0];
 }
 
-function cablePrefsForPorts(a:Device,pa:string,b:Device,pb:string):CableType[]{
+function cablePrefsForPorts(a:Device,pa:string,b:Device,pb:string,hintA?:string,hintB?:string):CableType[]{
+ const isSmf=(h?:string)=>Boolean(h&&/(?:^|-)(?:lr|er|zr|lx|smf|os2|fr|dr)/i.test(h));
+ if(isSmf(hintA)||isSmf(hintB))return ['os2-lc-lc','om4-lc-lc','sfp28-dac','cat6-ethernet'];
  const isFib=(d:Device,p:string)=>{
   const cn=(()=>{try{return cliName(d,p);}catch{return p;}})();
   return /^Fo|^SFP|^QSFP/i.test(p)||/^(Te|Xe|SFP|QSFP|Fo|Hu|1\/1\/49|1\/1\/5|Ethernet49)/i.test(cn)||d.reference==='cx-8325-jl625a'||d.modelKey==='arista-7280sr3-48yc8'||d.modelKey==='mx204';
@@ -634,7 +657,7 @@ function replayDeviceCli(board:Board,devId:string,lines:string[]):{board:Board;s
   const benign=/^(?:%SYS-5-CONFIG_I|%Warning:\s*portfast|%SSH-5-ENABLED|The name for the keys|% The key modulus|% Generating|%?\s*(?:OSPF:\s*)?Reload or use "clear ip ospf process")/i.test(out);
   if(!benign&&/(invalid|incomplete|unknown|syntax error|refused|not recognized|error:|% )/i.test(out)){
    // Never leak a secret line into preview warnings even as a fallback!
-   if(!SECRET_LINE_RE.test(cmd))skippedLines.push(cmd.trim());
+   if(!isSecretLine(cmd))skippedLines.push(cmd.trim());
   }
  };
  if(fl==='junos'){
@@ -829,7 +852,9 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   const pA=exA??pickFallbackBoardPort(devA,usedPorts.get(lk.a)!,lk.pa,wantFiber);
   const pB=exB??pickFallbackBoardPort(devB,usedPorts.get(lk.b)!,lk.pb,wantFiber);
   if(!pA||!pB){warnings.push(`Link ${lk.a} ↔ ${lk.b}: ran out of free data ports.`);return;}
-  const prefs=cablePrefsForPorts(devA,pA,devB,pB);
+  const hintA=devMap.get(lk.a)?.interfaces.find(x=>normPortKey(x.name)===normPortKey(lk.pa))?.transceiver;
+  const hintB=devMap.get(lk.b)?.interfaces.find(x=>normPortKey(x.name)===normPortKey(lk.pb))?.transceiver;
+  const prefs=cablePrefsForPorts(devA,pA,devB,pB,hintA,hintB);
   let wired:{pa:string;pz:string};
   let fellBack=!exA||!exB;
   try{
@@ -895,7 +920,31 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   for(const s of Object.values(dv.net?.svis??{})){if(s.ip)subnets.add(s.ip.split('.').slice(0,3).join('.')+'.0/24');}
  }
 
- const rawBoard=seatCabledOptics(markSaved(workingBoard));
+ let rawBoard=seatCabledOptics(markSaved(workingBoard));
+ // Auto-heal fiber mode mismatch (e.g. LR single-mode optics discovered after CLI replay on an OM4 link -> swap to OS2!),
+ // and explicitly warn if any discovered link is STILL down!
+ const downAfterSeat=rawBoard.cables.filter(c=>!carrier(rawBoard,c));
+ if(downAfterSeat.length){
+  let swapped=false;
+  const nextCables=rawBoard.cables.map(c=>{
+   if(carrier(rawBoard,c))return c;
+   if(c.type==='om4-lc-lc'){swapped=true;return {...c,type:'os2-lc-lc' as CableType};}
+   if(c.type==='os2-lc-lc'){swapped=true;return {...c,type:'om4-lc-lc' as CableType};}
+   return c;
+  });
+  if(swapped){
+   const healed=seatCabledOptics({...rawBoard,cables:nextCables});
+   rawBoard={...rawBoard,devices:healed.devices,cables:rawBoard.cables.map((orig,i)=>carrier(healed,healed.cables[i])?healed.cables[i]:orig)};
+   rawBoard=seatCabledOptics(rawBoard);
+  }
+  for(const c of rawBoard.cables){
+   if(!carrier(rawBoard,c)){
+    const da=rawBoard.devices.find(x=>x.id===c.a.device)?.name??c.a.device;
+    const db=rawBoard.devices.find(x=>x.id===c.b.device)?.name??c.b.device;
+    warnings.push(`Link down after import: ${da} ↔ ${db} (check optics/media or shutdown state).`);
+   }
+  }
+ }
  rawBoard.liveOps={
   siteName:(opts?.siteName?.trim()||'Discovered Network').slice(0,120),
   source:(opts?.source?.trim()||'cli-capture').slice(0,60),

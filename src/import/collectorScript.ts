@@ -14,7 +14,11 @@ explicit written authorization to inspect, and writes a JSON snapshot for:
 
 STRICTLY READ-ONLY:
   - Uses ONLY SNMP GET/WALK (sysName, sysDescr, ifDescr, LLDP-MIB, CISCO-CDP-MIB, IP-MIB)
-    and/or read-only SSH 'show' commands. Never enters config mode; never modifies any device.
+    and/or read-only SSH 'show' commands. Never sends 'enable'; never enters config mode;
+    never modifies any device. For full config collection over SSH, use a read-only account
+    already authorized to run 'show running-config' without typing 'enable'.
+  - Automatically scrubs passwords, secrets, keys, PSKs, SNMP communities & URL credentials
+    before writing the snapshot JSON.
   - Requires --confirm-authorized on every run. Never run against unauthorized or Meta
     production networks without formal approval.
   - Security tip: prefer --community-env ATLAS_SNMP_COMMUNITY over --community so the SNMP
@@ -48,24 +52,38 @@ OID_CDP_DEV_PORT  = "1.3.6.1.4.1.9.9.23.1.2.1.1.7"
 OID_CDP_PLATFORM  = "1.3.6.1.4.1.9.9.23.1.2.1.1.8"
 
 SSH_READ_ONLY_CMDS = {
-    "cisco":   "terminal length 0\\nenable\\nshow version\\nshow running-config\\nshow lldp neighbors detail\\nshow cdp neighbors detail\\nshow ip interface brief\\nshow vlan brief\\n",
-    "arista":  "terminal length 0\\nenable\\nshow version\\nshow running-config\\nshow lldp neighbors detail\\nshow ip interface brief\\nshow vlan\\n",
+    "cisco":   "terminal length 0\\nshow version\\nshow running-config\\nshow lldp neighbors detail\\nshow cdp neighbors detail\\nshow ip interface brief\\nshow vlan brief\\n",
+    "arista":  "terminal length 0\\nshow version\\nshow running-config\\nshow lldp neighbors detail\\nshow ip interface brief\\nshow vlan\\n",
     "juniper": "show version | no-more\\nshow configuration | display set | no-more\\nshow lldp neighbors | no-more\\nshow interfaces terse | no-more\\n",
-    "aruba":   "no page\\nenable\\nshow version\\nshow running-config\\nshow lldp neighbor-info\\nshow ip interface brief\\nshow vlan\\n",
+    "aruba":   "no page\\nshow version\\nshow running-config\\nshow lldp neighbor-info\\nshow ip interface brief\\nshow vlan\\n",
 }
 
+# Fail-closed secret detector: catches any line carrying a password, secret, key, PSK,
+# SNMP community/user, auth credential, priv key, or URL user:pass — with a tiny explicit safe list.
+SECRET_SAFE_RE = re.compile(
+    r"^\\s*(?:crypto\\s+key\\s+generate\\s+rsa\\b|(?:no\\s+)?service\\s+password-encryption\\b|"
+    r"ip\\s+ssh\\b|login\\s+local\\b|transport\\s+input\\b|private-vlan\\b|switchport\\s+private-vlan\\b|"
+    r"set\\s+system\\s+services\\s+ssh\\b)",
+    re.IGNORECASE,
+)
 SECRET_LINE_RE = re.compile(
-    r"(?:^|\\s)(?:username\\s+\\S+.*(?:secret|password)|enable\\s+(?:secret|password)|"
-    r"password\\s+\\S+|secret\\s+\\S+|authentication-key\\b|message-digest-key\\b|"
-    r"standby\\s+\\d+\\s+authentication\\b|vrrp\\s+\\d+\\s+authentication\\b|key-string\\b|"
-    r"pre-shared-key\\b|crypto\\s+isakmp\\s+key\\b|snmp-server\\s+community\\b|"
-    r"set\\s+snmp\\s+community\\b|encrypted-password\\b|plain-text-password\\b|"
-    r"ascii-text\\b|tacacs-server\\s+key\\b|radius-server\\s+key\\b|neighbor\\s+\\S+\\s+password\\b)",
+    r"(?:://[^/\\s:@]+:[^/\\s@]+@|"
+    r"(?:^|\\s)(?:snmp-server\\s+(?:community|host|user)\\b|snmpv3\\s+user\\b|set\\s+snmp\\s+(?:community|v3)\\b)|"
+    r"\\b(?:password|passwd|secret|chap-secret|key-string|pre-shared-key|shared-secret|passphrase|"
+    r"psk|community|authentication-key|message-digest-key|simple-password|encrypted-password|"
+    r"plain-text-password|ascii-text|auth|priv)\\b\\s+\\S+|"
+    r"(?:^|\\s)key\\s+(?:0|5|6|7|8|9|md5|sha|ascii|hex)?\\s*\\S+|"
+    r"\\b(?:standby|vrrp|glbp)\\b.*\\bauthentication\\b)",
     re.IGNORECASE,
 )
 
 def strip_secrets(text: str) -> str:
-    return "\\n".join(ln for ln in text.splitlines() if not SECRET_LINE_RE.search(ln))
+    out = []
+    for ln in text.splitlines():
+        if SECRET_LINE_RE.search(ln) and not SECRET_SAFE_RE.search(ln):
+            continue
+        out.append(ln)
+    return "\\n".join(out)
 
 def snmp_walk(host: str, community: str, oid: str, timeout: int = 3) -> list[tuple[str, str]]:
     cmd = ["snmpwalk", "-v2c", "-c", community, "-t", str(timeout), "-r", "1", "-Onq", host, oid]

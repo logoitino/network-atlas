@@ -11,7 +11,7 @@ import {
  parseDiscoveryInput,
 } from '../src/import/liveDiscovery.ts';
 import {ATLAS_COLLECTOR_SCRIPT} from '../src/import/collectorScript.ts';
-import {parseBoard,serializeBoard} from '../src/board.ts';
+import {carrier,parseBoard,serializeBoard} from '../src/board.ts';
 import {bootcampStageBoard} from '../src/bootcamp/build.ts';
 import {cliName,flavorOf} from '../src/cli/common.ts';
 import {consoleStartCli,runLiveCli} from '../src/manage.ts';
@@ -64,12 +64,14 @@ test('v84: SAMPLE_OFFICE_CLI maps exact ports (no iDRAC), deduplicates links, ro
  assert.deepEqual(res.warnings,[],`SAMPLE_OFFICE_CLI should open with 0 warnings, got: ${res.warnings.join(' | ')}`);
 });
 
-test('v84: SSH collector exact command lists across ALL 4 bootcamp racks — WITH & WITHOUT prompts (8/8 matrix)',()=>{
+test('v84: SSH collector exact command lists (NO enable!) across ALL 4 bootcamp racks INCLUDING ISP — WITH & WITHOUT prompts (8/8 matrix)',()=>{
+ // Blocker 1: atlas-collector.py MUST NOT send `enable` over SSH!
+ assert.ok(!/\\nenable\\n/.test(ATLAS_COLLECTOR_SCRIPT),'SSH collector must never send enable');
  const cmdsByVendor:{[k:string]:string[]}={
-  cisco:['terminal length 0','enable','show version','show running-config','show lldp neighbors detail','show cdp neighbors detail','show ip interface brief','show vlan brief'],
-  arista:['terminal length 0','enable','show version','show running-config','show lldp neighbors detail','show ip interface brief','show vlan'],
+  cisco:['terminal length 0','show version','show running-config','show lldp neighbors detail','show cdp neighbors detail','show ip interface brief','show vlan brief'],
+  arista:['terminal length 0','show version','show running-config','show lldp neighbors detail','show ip interface brief','show vlan'],
   juniper:['show version | no-more','show configuration | display set | no-more','show lldp neighbors | no-more','show interfaces terse | no-more'],
-  aruba:['no page','enable','show version','show running-config','show lldp neighbor-info','show ip interface brief','show vlan'],
+  aruba:['no page','show version','show running-config','show lldp neighbor-info','show ip interface brief','show vlan'],
  };
  const racks:[ 'cisco-ccna'|'arista-ace-a'|'juniper-jncia'|'aruba-acsa', number, string ][]=[
   ['cisco-ccna',9,'cisco'],
@@ -79,7 +81,8 @@ test('v84: SSH collector exact command lists across ALL 4 bootcamp racks — WIT
  ];
  for(const [tid,modIdx,vKey] of racks){
   const orig=bootcampStageBoard(tid,modIdx);
-  const netDevs=orig.devices.filter(d=>d.kind!=='power'&&d.kind!=='workstation'&&d.kind!=='server'&&d.name!=='ISP');
+  // Include ISP too (7 network devices, 12 links including single-mode LR ISP uplinks!)
+  const netDevs=orig.devices.filter(d=>d.kind!=='power'&&d.kind!=='workstation'&&d.kind!=='server');
   const netNames=new Set(netDevs.map(d=>d.name));
   const wantLinks=new Set<string>();
   for(const c of orig.cables){
@@ -97,10 +100,12 @@ test('v84: SSH collector exact command lists across ALL 4 bootcamp racks — WIT
    netDevs.forEach((d,idx)=>{
     const fl=flavorOf(d);
     const cmds=cmdsByVendor[fl==='ios'?'cisco':fl==='eos'?'arista':fl==='junos'?'juniper':'aruba']??cmdsByVendor[vKey];
+    // Simulate a read-only account already privileged to run show running-config (no enable sent!)
     let sess=consoleStartCli(d);
+    if(fl!=='junos')sess=runLiveCli(orig,d.id,sess,'enable',rt).session;
     const outLines:string[]=[`# --- DEVICE: 192.168.10.${idx+1} (${vKey}) ---`];
     for(const cmd of cmds){
-     const prompt=fl==='junos'?`admin@${d.name}> `:sess.mode==='exec'?`${d.name}#`:`${d.name}>`;
+     const prompt=fl==='junos'?`admin@${d.name}> `:`${d.name}#`;
      const r=runLiveCli(orig,d.id,sess,cmd,rt);
      sess=r.session;
      if(withPrompts)outLines.push(`${prompt}${cmd}`);
@@ -118,6 +123,8 @@ test('v84: SSH collector exact command lists across ALL 4 bootcamp racks — WIT
     if(!da||!db||!netNames.has(da.name)||!netNames.has(db.name))continue;
     const ka=`${da.name} ${cliName(da,c.a.port)}`,kb=`${db.name} ${cliName(db,c.b.port)}`;
     gotLinks.add(ka<kb?`${ka} ↔ ${kb}`:`${kb} ↔ ${ka}`);
+    // Blocker 4: EVERY discovered link (including LR single-mode ISP uplinks!) MUST be UP (carrier === true)!
+    assert.equal(carrier(imp.board,c),true,`${tid} prompts=${withPrompts}: link ${ka} ↔ ${kb} (${c.type}) is DOWN after import!`);
    }
    const missing=[...wantLinks].filter(x=>!gotLinks.has(x));
    assert.deepEqual(missing,[],`${tid} prompts=${withPrompts}: missing links (${gotLinks.size}/${wantLinks.size})`);
@@ -128,47 +135,84 @@ test('v84: SSH collector exact command lists across ALL 4 bootcamp racks — WIT
    const r1=imp.board.devices.find(d=>d.name==='R1')!,c1=imp.board.devices.find(d=>d.name==='CORE-SW1')!;
    assert.equal(ask(imp.board,r1.id,'10.60.10.1').yes,true,`${tid} prompts=${withPrompts}: R1 -> 10.60.10.1 failed`);
    assert.equal(ask(imp.board,c1.id,'10.255.60.1').yes,true,`${tid} prompts=${withPrompts}: CORE-SW1 -> 10.255.60.1 failed`);
+   assert.equal(ask(imp.board,r1.id,'8.8.8.8').yes,true,`${tid} prompts=${withPrompts}: R1 -> 8.8.8.8 (via ISP LR link) failed`);
   }
  }
 });
 
-test('v84: secret canary zero-leakage + Nexus Kernel uptime + multi-switch upload + Junos multi-paste + arbitrary unsupported blocks',()=>{
+test('v84: 18-canary fail-closed secret scrubbing (importer AND collector) + Nexus Kernel uptime + multi-switch upload + Junos multi-paste + clean warnings',()=>{
  const ciscoSecrets=`
 hostname SECRET-SW
 Model Number : C9300-48P
+Technical Support: http://www.example.com/techsupport
+Last reload reason: PowerOn
+Serial number: FOC12345678
 username ops privilege 15 secret CANARY_USER_1
 enable secret CANARY_ENABLE_2
 snmp-server community CANARY_SNMP_3 RO
+snmp-server host 10.0.0.50 version 2c CANARY_SNMPHOST_4
+snmp-server user mon GRP v3 auth sha CANARY_SNMPUSER_5 priv aes 128 CANARY_SNMPPRIV_6
+snmpv3 user ops auth sha auth-pass plaintext CANARY_ARUBASNMP_7
+tacacs server ISE1
+ key 7 CANARY_TACACS_8
+tacacs-server host 10.0.0.5 key CANARY_TACHOST_9
+radius-server host 10.0.0.6 key CANARY_RADHOST_10
+wlan CORP 1 CORP
+ security wpa psk set-key ascii 0 CANARY_WIFI_11
+archive
+ path https://backup:CANARY_URLPASS_12@files.local/cfg
 interface GigabitEthernet1/0/1
- ip ospf authentication-key CANARY_OSPF_4
+ ip ospf authentication-key CANARY_OSPF_13
 interface Vlan10
  ip address 10.1.10.2 255.255.255.0
  standby 10 ip 10.1.10.1
- standby 10 authentication CANARY_HSRP_5
- standby 10 authentication md5 key-string CANARY_KEYSTR_6
+ standby authentication CANARY_HSRP_NOGROUP_14
+ standby 10 authentication md5 key-string CANARY_KEYSTR_15
+ glbp 10 authentication md5 key-string CANARY_GLBP_16
 line vty 0 4
- password CANARY_VTY_7
+ password CANARY_VTY_17
 `;
  const cs=parseDiscoveryInput(ciscoSecrets);
  assert.equal(cs.ok,true,cs.error);
  const csDump=serializeBoard(cs.board)+' '+cs.warnings.join(' ');
- for(const tok of ['CANARY_USER_1','CANARY_ENABLE_2','CANARY_SNMP_3','CANARY_OSPF_4','CANARY_HSRP_5','CANARY_KEYSTR_6','CANARY_VTY_7']){
-  assert.ok(!csDump.includes(tok),`Cisco secret leaked into board/warnings: ${tok}`);
+ for(let i=1;i<=17;i++){
+  const m=ciscoSecrets.match(new RegExp(`CANARY_[A-Z_]+_${i}\\b`))!;
+  assert.ok(!csDump.includes(m[0]),`Cisco secret leaked into board/warnings: ${m[0]}`);
  }
+ assert.ok(!/Technical Support|Last reload|Serial number/i.test(cs.warnings.join(' ')),`show version prose must not spam warnings: ${cs.warnings.join(' | ')}`);
 
  const junosSecrets=`
 set system host-name SRX-SEC
-set system login user admin authentication encrypted-password CANARY_J_PASS_8
-set security ike policy POL pre-shared-key ascii-text CANARY_J_PSK_9
-set snmp community CANARY_J_SNMP_10 authorization read-only
+set system login user admin authentication encrypted-password CANARY_J_PASS_18
+set security ike policy POL pre-shared-key ascii-text CANARY_J_PSK_19
+set snmp community CANARY_J_SNMP_20 authorization read-only
+set snmp v3 usm local-engine user ops authentication-sha authentication-password CANARY_J_SNMPV3_21
+set protocols ospf area 0.0.0.0 interface ge-0/0/1.0 authentication md5 1 key CANARY_J_OSPF_22
+set protocols ospf area 0.0.0.0 interface ge-0/0/2.0 authentication simple-password CANARY_J_OSPF2_23
+set interfaces pp0 unit 0 ppp-options chap chap-secret CANARY_J_CHAP_24
 set interfaces irb unit 10 family inet address 10.2.10.1/24
 `;
  const js=parseDiscoveryInput(junosSecrets);
  assert.equal(js.ok,true,js.error);
  const jsDump=serializeBoard(js.board)+' '+js.warnings.join(' ');
- for(const tok of ['CANARY_J_PASS_8','CANARY_J_PSK_9','CANARY_J_SNMP_10']){
+ for(const tok of ['CANARY_J_PASS_18','CANARY_J_PSK_19','CANARY_J_SNMP_20','CANARY_J_SNMPV3_21','CANARY_J_OSPF_22','CANARY_J_OSPF2_23','CANARY_J_CHAP_24']){
   assert.ok(!jsDump.includes(tok),`Junos secret leaked into board/warnings: ${tok}`);
  }
+
+ // Also test atlas-collector.py's own strip_secrets() directly against ALL 24 canary tokens!
+ const pyCheck=spawnSync('python3',['-c',`
+import importlib.util, sys
+ns = {}
+exec(compile(sys.argv[1], 'atlas-collector.py', 'exec'), ns)
+cleaned = ns['strip_secrets'](sys.argv[2])
+for i in range(1, 25):
+    if f'_{i}' in cleaned and 'CANARY_' in cleaned:
+        for ln in cleaned.splitlines():
+            if 'CANARY_' in ln:
+                print('LEAK:', ln)
+                sys.exit(2)
+`,ATLAS_COLLECTOR_SCRIPT,ciscoSecrets+'\n'+junosSecrets],{encoding:'utf8'});
+ assert.equal(pyCheck.status,0,`atlas-collector.py strip_secrets leaked: ${pyCheck.stdout} ${pyCheck.stderr}`);
 
  const nexus=`
 # --- DEVICE: N9K-LEAF1 ---
