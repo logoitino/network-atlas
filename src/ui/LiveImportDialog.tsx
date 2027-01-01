@@ -40,7 +40,14 @@ export function LiveImportDialog({initialTab='cli',initialSiteName,onApply,onClo
  },[onClose]);
 
  const activeRaw=tab==='cli'?cliText:tab==='json'?jsonText:'';
- const result=useMemo(()=>activeRaw.trim()?parseDiscoveryInput(activeRaw,siteName):null,[activeRaw,siteName]);
+ // Memoize parsing strictly on `activeRaw` (NOT `siteName`) so typing in Site name never re-parses large captures!
+ const parsed=useMemo(()=>activeRaw.trim()?parseDiscoveryInput(activeRaw):null,[activeRaw]);
+ const result=useMemo(()=>{
+  if(!parsed||!parsed.ok)return parsed;
+  const nextSite=(siteName.trim()||'Discovered Network').slice(0,120);
+  if(parsed.board.liveOps?.siteName===nextSite)return parsed;
+  return {...parsed,board:{...parsed.board,liveOps:{...parsed.board.liveOps!,siteName:nextSite}}};
+ },[parsed,siteName]);
 
  const loadFiles=async(files:FileList|null)=>{
   if(!files||!files.length)return;
@@ -135,7 +142,7 @@ export function LiveImportDialog({initialTab='cli',initialSiteName,onApply,onClo
          <span className="lo-stat info">{result.vlans.length} VLANs</span>
          <span className="lo-stat info">{result.subnets.length} subnets</span>
         </div>
-        {result.warnings.length>0&&<div className="lo-warn">{result.warnings.slice(0,4).join(' · ')}</div>}
+        {result.warnings.length>0&&<div className="lo-warn">{result.warnings.slice(0,6).join(' · ')}{result.warnings.length>6?` (+${result.warnings.length-6} more)`:''}</div>}
         <div className="lo-table-wrap">
          <table className="lo-table">
           <thead><tr><th>Device</th><th>Matched Hardware</th><th>Role</th><th>IP</th></tr></thead>

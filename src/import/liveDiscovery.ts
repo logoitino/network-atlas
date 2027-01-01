@@ -1,8 +1,8 @@
 /** v84: Live Network Discovery & Auto-Map Engine (Auvik-style Phase 1).
  *  Parses real multi-vendor CLI outputs (Cisco IOS/IOS-XE/NX-OS, Arista EOS, Juniper Junos, HPE Aruba AOS-CX)
  *  AND `network-atlas-collector-v1` JSON snapshots from `atlas-collector.py`, deduplicates bidirectional
- *  LLDP/CDP links, matches exact ports via `cliName`, replays real vendor configs through `runLiveCli`
- *  (preserving `ip routing`, Loopback0, HSRP/VRRP, OSPF across all 4 vendors, ACLs, NAT, LACP, STP),
+ *  LLDP/CDP links, matches exact ports FIRST via `cliName`, replays real vendor configs through `runLiveCli`
+ *  (stripping credentials/passwords, honoring `no ip routing`, reporting any dropped config blocks),
  *  and produces a 100% valid, immediately simulatable Network Atlas `Board` tagged for Live Ops mode. */
 
 import {parseBoard,ports,type Board,type CableType,type Device,type Kind,type PortProfile} from '../board.ts';
@@ -48,8 +48,16 @@ export type DiscoveredDevice={
  routes:{prefix:string;mask:string;nextHop:string}[];
  ospf?:{routerId?:string;networks:{net:string;wildcard:string;area:number}[]};
  neighbors:DiscoveredNeighbor[];
- /** clean config-only lines extracted from this device's own CLI capture (replayed through runLiveCli for full L3/HSRP/VRRP/OSPF/ACL/NAT fidelity!) */
+ /** clean config-only lines extracted from this device's own CLI capture (credentials stripped) */
  rawConfigLines?:string[];
+ /** true if `no ip routing` was explicitly present in own config */
+ explicitNoRouting?:boolean;
+ /** true if `ip routing` was explicitly present in own config */
+ explicitRouting?:boolean;
+ /** top-level config statements omitted/unsupported so preview warns transparently */
+ droppedBlocks?:string[];
+ /** true if any password/secret lines were stripped for privacy */
+ credsStripped?:boolean;
  /** true when device was only seen in another device's CDP/LLDP table (no own config pasted) */
  inferred?:boolean;
 };
@@ -102,7 +110,6 @@ function cidrToMask(prefixLen:number):string{
 function cleanName(raw:unknown):string{
  if(typeof raw!=='string')return '';
  let s=raw.trim().replace(/^["']|["']$/g,'');
- // Strip NX-OS / Cisco serial suffix like `N9K-B(FDO24190123)`
  s=s.replace(/\([^)]*\)$/,'').trim();
  if(/^\d{1,3}(?:\.\d{1,3}){3}$/.test(s))return s;
  s=s.split('.')[0];
@@ -149,13 +156,12 @@ function inferRole(name:string,model:string|undefined,ownText:string,sviCount:nu
 }
 
 /** Map a discovered vendor + model + role onto Network Atlas's real 177-model hardware catalog.
- *  Always match explicit hardware model strings FIRST before generic role fallbacks (e.g. an Arista 7280 named R1 stays Arista 7280!). */
+ *  Always match explicit hardware model strings FIRST before generic role fallbacks. */
 export function matchHardwareModel(d:Pick<DiscoveredDevice,'vendor'|'model'|'role'>):{kind:Kind;modelKey?:Device['modelKey'];reference?:Device['reference'];label:string;matched:boolean}{
  const m=(d.model??'').toLowerCase();
  if(d.role==='ap')return {kind:'ap',modelKey:'cw9166i',label:'Cisco Catalyst CW9166I AP',matched:true};
  if(d.role==='server')return {kind:'server',modelKey:'r660',label:'Dell PowerEdge R660 Server',matched:true};
  if(d.role==='workstation')return {kind:'workstation',label:'Workstation',matched:true};
- // Explicit hardware model matches first
  if(/srx/i.test(m))return {kind:'firewall',modelKey:'srx1500',label:'Juniper SRX1500',matched:true};
  if(/forti|fg-/i.test(m))return {kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F',matched:true};
  if(/pa-\d|palo/i.test(m))return {kind:'firewall',modelKey:'pa-3220',label:'Palo Alto PA-3220',matched:true};
@@ -172,7 +178,6 @@ export function matchHardwareModel(d:Pick<DiscoveredDevice,'vendor'|'model'|'rol
  if(/n9k|nexus/i.test(m))return {kind:'switch',reference:'nexus-93180yc-fx3',label:'Cisco Nexus 93180YC-FX3',matched:true};
  if(/c9200/i.test(m))return {kind:'switch',modelKey:'c9200l-24p-4x',label:'Cisco Catalyst 9200L-24P',matched:true};
  if(/c9300/i.test(m))return {kind:'switch',modelKey:'c9300-48p',label:'Cisco Catalyst 9300-48P',matched:true};
- // Vendor + role fallbacks
  if(d.vendor==='juniper'&&d.role==='firewall')return {kind:'firewall',modelKey:'srx1500',label:'Juniper SRX1500',matched:true};
  if(d.vendor==='fortinet')return {kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F',matched:true};
  if(d.vendor==='paloalto')return {kind:'firewall',modelKey:'pa-3220',label:'Palo Alto PA-3220',matched:true};
@@ -190,12 +195,14 @@ export function matchHardwareModel(d:Pick<DiscoveredDevice,'vendor'|'model'|'rol
  return {kind:'switch',modelKey:'c9300-48p',label:'Generic L2/L3 Switch (Catalyst 9300)',matched:false};
 }
 
-/** Reject arbitrary prose like "hello world" — require at least one real network CLI signal. */
+/** Reject arbitrary prose like "hello world" or "vlan 10 is for staff" — require a real CLI line or structured show output. */
 function hasNetworkSignal(chunk:string):boolean{
- return /(?:^\s*(?:hostname|set system host-name|interface |vlan \d|router (?:ospf|bgp|vrrp)|ip route |ip routing|set (?:interfaces|vlans|protocols|routing-options|security|firewall)|switchport |spanning-tree|access-list|ip access-list)|Device ID:|System Name\s*[:=]|Local (?:Intf|Port|Interface)\b|LOCAL-PORT\s+CHASSIS-ID|Model\s+Number\s*[:=])/im.test(chunk);
+ return /(?:^\s*(?:hostname\s+[A-Za-z0-9._-]+\s*$|set system host-name\s+\S+|interface\s+(?:Vlan|Loopback|Port-channel|Gigabit|TenGigabit|FastEthernet|Ethernet|Gi|Te|Fa|Eth|1\/1\/|ge-|xe-|et-)|vlan\s+[\d,-]+\s*$|router\s+(?:ospf|bgp|vrrp)\b|ip route\s+\d|ip routing\s*$|no ip routing\s*$|set\s+(?:interfaces|vlans|protocols|routing-options|security|firewall)\s+|switchport\s+(?:mode|access|trunk)\b|spanning-tree\s+|(?:ip\s+)?access-list\s+)|Device ID\s*:|System Name\s*[:=]|Local (?:Intf|Port|Interface)\b|LOCAL-PORT\s+CHASSIS-ID|Model\s+Number\s*[:=]|^[A-Za-z0-9._-]+[#>]\s*show\b|\S+\s+uptime\s+is\s+)/im.test(chunk);
 }
 
-/** Split pasted multi-device CLI text into per-device chunks cleanly. */
+/** Split pasted multi-device CLI text into per-device chunks cleanly:
+ *  handles explicit `# --- DEVICE: ... ---` markers, `hostname` / `set system host-name`,
+ *  AND prompt-name changes (`SW-A#show ...` followed by `SW-B#show ...`)! */
 function splitDeviceChunks(raw:string):string[]{
  const text=raw.replace(/\r\n?/g,'\n').trim();
  if(!text)return [];
@@ -205,14 +212,21 @@ function splitDeviceChunks(raw:string):string[]{
  const lines=text.split('\n');
  const chunks:string[][]=[];
  let cur:string[]=[];
- let seenHost=false;
+ let curName='';
  for(const ln of lines){
-  const isHost=/^\s*(?:hostname\s+\S+|set system host-name\s+\S+)/i.test(ln);
-  if(isHost&&seenHost&&cur.length>2){
+  const hm=ln.match(/^\s*(?:hostname\s+(\S+)|set system host-name\s+(\S+))/i);
+  const pm=ln.match(/^([A-Za-z][A-Za-z0-9._-]{1,35})[#>]\s*(?:show|terminal|no page)/i);
+  const nextName=hm?cleanName(hm[1]??hm[2]):pm?cleanName(pm[1]):'';
+  if(nextName&&curName&&nextName!==curName&&cur.length>=2){
    chunks.push(cur);
    cur=[ln];
+   curName=nextName;
+  }else if(hm&&curName&&cur.length>=3){
+   chunks.push(cur);
+   cur=[ln];
+   curName=nextName;
   }else{
-   if(isHost)seenHost=true;
+   if(nextName&&!curName)curName=nextName;
    cur.push(ln);
   }
  }
@@ -237,8 +251,9 @@ function parseVlanListSpec(spec:string):number[]{
  return [...new Set(out)];
 }
 
-/** Separate a device's OWN header/config lines from its CDP/LLDP neighbor output so neighbor descriptions
- *  NEVER poison this device's own vendor/model detection or config replay! */
+/** Separate a device's OWN header/config/interface/vlan outputs from its CDP/LLDP neighbor output.
+ *  Crucial: exits neighbor mode on ANY new prompt (`SW1#show ...`) or table header (`VLAN Name Status`, `Interface IP-Address`)
+ *  so `show ip interface brief` & `show vlan brief` run AFTER `show lldp/cdp` are ALWAYS kept in `ownText`! */
 function splitOwnVsNeighborText(chunk:string):{ownText:string;neighborText:string}{
  const lines=chunk.split('\n');
  const own:string[]=[];
@@ -246,9 +261,16 @@ function splitOwnVsNeighborText(chunk:string):{ownText:string;neighborText:strin
  let inNbr=false;
  for(const ln of lines){
   const t=ln.trim();
-  if(/^(?:-------------------------+|LLDP Neighbor Information|LOCAL-PORT\s+CHASSIS-ID|Local Interface\s+Parent Interface|Interface\s+\S+\s+detected\s+\d+\s+LLDP|Local Intf\s*:|Local Port\s*:|Chassis id\s*:|Device ID\s*:)/i.test(t)){
+  // Prompt running a non-neighbor `show` command immediately returns to ownText!
+  const promptShow=t.match(/^[A-Za-z0-9._-]+[#>]\s*show\s+(.+)$/i);
+  if(promptShow){
+   inNbr=/^(?:lldp|cdp)\b/i.test(promptShow[1]);
+   if(inNbr)nbr.push(ln);else own.push(ln);
+   continue;
+  }
+  if(/^(?:-------------------------+|LLDP Neighbor Information|LOCAL-PORT\s+CHASSIS-ID|Local Interface\s+Parent Interface|Interface\s+\S+\s+detected\s+\d+\s+LLDP|Local Intf\s*:|Local Port(?:\s+id)?\s*:|Chassis id\s*:|Device ID\s*:)/i.test(t)){
    inNbr=true;
-  }else if(inNbr&&/^(?:hostname\s+\S+|set system host-name\s+\S+|interface\s+(?:Vlan|Loopback|Gigabit|TenGigabit|Ethernet|1\/1\/|ge-|xe-)|vlan\s+\d|router\s+(?:ospf|bgp|vrrp)|ip\s+routing)/i.test(t)){
+  }else if(inNbr&&/^(?:Total entries displayed|VLAN\s+Name\s+Status|Interface\s+IP-Address|Interface\s+Address|Proto\s+Local|hostname\s+\S+|set system host-name\s+\S+|interface\s+(?:Vlan|Loopback|Port-channel|Gigabit|TenGigabit|Ethernet|1\/1\/|ge-|xe-)|vlan\s+[\d,-]+\s*$|router\s+(?:ospf|bgp|vrrp)|(?:no\s+)?ip\s+routing|\d{1,4}\s+[A-Za-z0-9_-]{2,32}\s+(?:active|act\/unsup)\b|(?:Vlan|Loopback|GigabitEthernet|TenGigabitEthernet|FastEthernet|Ethernet|Gi|Te|Fa|Eth|1\/1\/)\S*\s+\d+\.\d+\.\d+\.\d+\s+(?:YES|NO|up|down))/i.test(t)){
    inNbr=false;
   }
   if(inNbr)nbr.push(ln);else own.push(ln);
@@ -256,41 +278,73 @@ function splitOwnVsNeighborText(chunk:string):{ownText:string;neighborText:strin
  return {ownText:own.join('\n'),neighborText:nbr.join('\n')};
 }
 
-/** Extract clean replayable config lines from `ownText` (skipping `show ...` outputs, banners, headers & prompts). */
-function extractConfigLines(ownText:string,vendor:DiscoveredVendor):string[]{
- const lines=ownText.split('\n');
+/** Extract clean replayable config lines from `ownText`, stripping credentials/passwords for privacy
+ *  and recording any unsupported top-level config statements so users see transparently what was omitted. */
+function extractConfigLines(ownText:string,vendor:DiscoveredVendor):{lines:string[];dropped:string[];credsStripped:boolean}{
+ const rawLines=ownText.split('\n');
+ const dropped=new Set<string>();
+ let credsStripped=false;
  if(vendor==='juniper'){
-  return lines.map(l=>l.trim()).filter(l=>/^set\s+/i.test(l));
+  const kept:string[]=[];
+  for(const l of rawLines){
+   const t=l.trim();
+   if(!/^set\s+/i.test(t))continue;
+   if(/authentication|encrypted-password|plain-text-password|secret/i.test(t)){credsStripped=true;continue;}
+   kept.push(t);
+  }
+  return {lines:kept,dropped:[],credsStripped};
  }
+
  const out:string[]=[];
  let inBlock=false;
- for(const raw of lines){
+ let skippingBlock=false;
+ for(const raw of rawLines){
   const t=raw.trim();
-  if(!t||t.startsWith('#')||/^(?:Model\s+Number|Hardware|Product\s+Name|Model|Building configuration|Current configuration|Total entries|show\s+)/i.test(t))continue;
-  if(/^[A-Za-z0-9._-]+[#>]\s*show\b/i.test(t)){inBlock=false;continue;}
-  // Skip tabular `show vlan brief` and `show ip interface brief` rows
+  if(!t||t.startsWith('#')||/^(?:Model\s+Number|Hardware|Product\s+Name|Model|Building configuration|Current configuration|Total entries|show\s+|VLAN\s+Name|Interface\s+IP-Address|----+$|\S+\s+uptime\s+is\b|Cisco IOS|Arista|HPE Aruba|Copyright|ROM:|System image|Last configuration|version\s+\d|end$)/i.test(t))continue;
+  if(/^[A-Za-z0-9._-]+[#>]\s*(?:show|terminal|no page)\b/i.test(t)){inBlock=false;skippingBlock=false;continue;}
   if(/^\d{1,4}\s+[A-Za-z0-9_-]{2,32}\s+(?:active|act\/unsup)\b/i.test(t))continue;
   if(/^(?:Vlan|Loopback|GigabitEthernet|TenGigabitEthernet|FastEthernet|Ethernet|Gi|Te|Fa|Eth|1\/1\/)\S*\s+\d+\.\d+\.\d+\.\d+\s+(?:YES|NO|up|down)/i.test(t))continue;
-  if(t==='!'){inBlock=false;out.push('!');continue;}
-  const isTop=/^(?:hostname|ip domain|dns domain|username|ip ssh|crypto key|vlan\s+[\d,-]+|interface\s+|router\s+(?:ospf|bgp|vrrp)|ip routing|ip route\s+|ip default-gateway|ip nat\s+|ip access-list|access-list|spanning-tree|ntp |logging |line vty|vrrp )/i.test(t);
-  if(isTop){inBlock=true;out.push(raw);continue;}
-  if(inBlock&&(raw.startsWith(' ')||raw.startsWith('\t'))){
+  if(t==='!'){inBlock=false;skippingBlock=false;out.push('!');continue;}
+
+  // Security: strip real credentials / passwords / secrets so they are NEVER saved into exported board JSON!
+  if(/^(?:username\s+\S+.*(?:secret|password)|enable\s+(?:secret|password)|password\s+\S+|secret\s+\S+)/i.test(t)){
+   credsStripped=true;
+   continue;
+  }
+
+  const isIndented=raw.startsWith(' ')||raw.startsWith('\t');
+  if(!isIndented){
+   const isSupportedTop=/^(?:hostname|ip domain|dns domain|ip ssh|crypto key|vlan\s+[\d,-]+|interface\s+|router\s+(?:ospf|bgp|vrrp)|(?:no\s+)?ip routing|ip route\s+|ip default-gateway|ip nat\s+|ip dhcp (?:pool|excluded-address)|ip access-list|access-list|spanning-tree|ntp |logging |line vty|vrrp )/i.test(t);
+   if(isSupportedTop){
+    inBlock=true;skippingBlock=false;
+    out.push(raw);
+   }else if(/^(?:ip |crypto |policy-map|class-map|route-map|snmp-server|tacacs|radius|aaa |prefix-list|ip prefix-list|track |ip sla|banner |service |boot |archive|control-plane|errdisable|mls |qos )/i.test(t)){
+    inBlock=false;skippingBlock=true;
+    const kw=t.split(/\s+/).slice(0,2).join(' ');
+    dropped.add(kw);
+   }else{
+    inBlock=false;skippingBlock=false;
+   }
+  }else if(inBlock&&!skippingBlock){
    out.push(raw);
   }
  }
- return out;
+ return {lines:out,dropped:[...dropped],credsStripped};
 }
 
-/** Parse one device's CLI bundle (`show version`, `show cdp/lldp neighbors detail`, Aruba/Juniper/EOS/NX-OS LLDP, `show vlan`, `show ip int brief`, `show running-config`, or Junos `set` lines). */
+/** Parse one device's CLI bundle (`show version`, `show cdp/lldp`, Aruba/Juniper/EOS/NX-OS LLDP, `show vlan`, `show ip int brief`, `show running-config`, Junos `set`). */
 function parseCliChunk(chunk:string,idx:number):DiscoveredDevice|null{
  if(!hasNetworkSignal(chunk))return null;
  const {ownText,neighborText}=splitOwnVsNeighborText(chunk);
- // Detect vendor & model strictly from this device's OWN text (never from neighbor descriptions!)
  const vendor=inferVendorFromText(ownText||chunk);
+
+ // Hostname priority: 1) explicit hostname/set system host-name, 2) `<Name> uptime is ...`,
+ // 3) CLI prompt `<Name>#` / `<Name>>`, 4) `# --- DEVICE: <ip/name> ---` marker last!
  const hm=ownText.match(/^\s*hostname\s+(\S+)/im)
   ??ownText.match(/^\s*set system host-name\s+(\S+)/im)
+  ??ownText.match(/^\s*([A-Za-z][A-Za-z0-9._-]{1,35})\s+uptime\s+is\b/im)
+  ??chunk.match(/^([A-Za-z][A-Za-z0-9._-]{1,35})[#>]\s*(?:show|terminal|no page)/im)
   ??ownText.match(/^#\s*---\s*DEVICE:\s*([^\s(]+)/im)
-  ??ownText.match(/^([A-Za-z0-9._-]+)[#>]\s*show\b/im)
   ??chunk.match(/^#\s*---\s*DEVICE:\s*([^\s(]+)/im);
  const name=cleanName(hm?.[1])||`DEVICE-${idx+1}`;
 
@@ -314,7 +368,7 @@ function parseCliChunk(chunk:string,idx:number):DiscoveredDevice|null{
 
  const srcNbr=neighborText||chunk;
 
- // 1. Cisco / NX-OS `show cdp neighbors detail` (handles both `Device ID: X` and `Device ID:X(SERIAL)`)
+ // 1. Cisco / NX-OS `show cdp neighbors detail`
  const cdpBlocks=srcNbr.split(/-------------------------+/).filter(b=>/Device ID\s*:/i.test(b));
  for(const blk of cdpBlocks){
   const devM=blk.match(/Device ID\s*:\s*(\S+)/i);
@@ -324,14 +378,7 @@ function parseCliChunk(chunk:string,idx:number):DiscoveredDevice|null{
    const ipM=blk.match(/IP(?:v4)?\s+address\s*:\s*(\d+\.\d+\.\d+\.\d+)/i);
    const remName=cleanName(devM[1]);
    if(remName){
-    neighbors.push({
-     localPort:intM[1].trim(),
-     remoteDevice:remName,
-     remotePort:intM[2].trim(),
-     remotePlatform:platM?.[1].trim(),
-     remoteIp:ipM?.[1],
-     protocol:'cdp',
-    });
+    neighbors.push({localPort:intM[1].trim(),remoteDevice:remName,remotePort:intM[2].trim(),remotePlatform:platM?.[1].trim(),remoteIp:ipM?.[1],protocol:'cdp'});
    }
   }
  }
@@ -340,7 +387,7 @@ function parseCliChunk(chunk:string,idx:number):DiscoveredDevice|null{
  const eosBlocks=srcNbr.split(/(?=^Interface\s+\S+\s+detected\s+\d+\s+LLDP)/im).filter(b=>/^Interface\s+\S+\s+detected/im.test(b));
  for(const blk of eosBlocks){
   const locM=blk.match(/^Interface\s+(\S+)\s+detected/im);
-  const remM=blk.match(/Port ID\s*:\s*"?([^\s"\n]+)"?/i);
+  const remM=blk.match(/(?:^|\n)\s*-?\s*Port ID\s*:\s*"?([^\s"\n]+)"?/i);
   const sysM=blk.match(/System Name\s*:\s*"?([^\s"\n]+)"?/i);
   if(locM&&remM&&sysM){
    const descM=blk.match(/System Description\s*:\s*\n?\s*"?([^\n"]+)"?/i);
@@ -353,32 +400,29 @@ function parseCliChunk(chunk:string,idx:number):DiscoveredDevice|null{
  }
 
  // 3. Cisco / Arista / NX-OS / Aruba `show lldp neighbors detail` & `show lldp neighbor-info detail`
+ //    IMPORTANT: split on dashed dividers; else on `^Chassis id:` (NX-OS format where Chassis id opens the block before Port id & Local Port id!);
+ //    else on `^Local Intf:`/`^Local Port:`/`^Port :` (Aruba/Cisco format). Match remote `Port id:` at line start so `Local Port id:` is NEVER misread!
  const lldpBlocks=/-------------------------+/.test(srcNbr)
   ?srcNbr.split(/-------------------------+/)
-  :srcNbr.split(/(?=^(?:Local Intf|Local Port(?:\s+id)?)\s*[:=])/im);
+  :/^Chassis id\s*:/im.test(srcNbr)&&/^Local Port id\s*:/im.test(srcNbr)
+  ?srcNbr.split(/(?=^Chassis id\s*:)/im)
+  :srcNbr.split(/(?=^(?:Local Intf|Local Port|Port)\s*[:=])/im);
  for(const blk of lldpBlocks){
   if(/Device ID\s*:/i.test(blk)||/^Interface\s+\S+\s+detected/im.test(blk))continue;
   const sysM=blk.match(/(?:Neighbor\s+)?System[- ]Name\s*[:=]\s*"?([^\s"\n]+)"?/i);
-  const locM=blk.match(/(?:Local Intf|Local Port(?:\s+id)?|^Port)\s*[:=]\s*"?([^\s,"\n]+)"?/im);
-  const remM=blk.match(/(?:Neighbor\s+)?Port[- ]?id\s*[:=]\s*"?([^\s,"\n]+)"?/i);
+  const locM=blk.match(/^(?:Local Intf|Local Port(?:\s+id)?|Port)\s*[:=]\s*"?([^\s,"\n]+)"?/im);
+  const remM=blk.match(/^(?:\s*-?\s*)(?:Neighbor\s+|Remote\s+)?Port[- ]?id\s*[:=]\s*"?([^\s,"\n]+)"?/im);
   if(sysM&&locM&&remM){
    const descM=blk.match(/(?:Neighbor\s+)?System[- ]Description\s*[:=]\s*\n?\s*"?([^\n"]+)"?/i);
    const ipM=blk.match(/(?:Management Address(?:es)?|IP)\s*[:=]?\s*(\d+\.\d+\.\d+\.\d+)/i);
    const remName=cleanName(sysM[1]);
    if(remName){
-    neighbors.push({
-     localPort:locM[1].trim().replace(/,$/,''),
-     remoteDevice:remName,
-     remotePort:remM[1].trim().replace(/,$/,''),
-     remotePlatform:descM?.[1].trim(),
-     remoteIp:ipM?.[1],
-     protocol:'lldp',
-    });
+    neighbors.push({localPort:locM[1].trim().replace(/,$/,''),remoteDevice:remName,remotePort:remM[1].trim().replace(/,$/,''),remotePlatform:descM?.[1].trim(),remoteIp:ipM?.[1],protocol:'lldp'});
    }
   }
  }
 
- // 4. Tabular LLDP: Juniper (`ge-0/0/0  -  02:ad:...  ge-0/0/0  ACC-SW1`) AND Aruba AOS-CX `show lldp neighbor-info` (`1/1/1  02:0d:...  Te0/0/5  R1`)
+ // 4. Tabular LLDP: Juniper (`ge-0/0/0  -  02:ad:...  ge-0/0/0  ACC-SW1`) AND Aruba (`1/1/1  02:0d:...  Te0/0/5  R1`)
  for(const ln of srcNbr.split('\n')){
   const jm=ln.match(/^\s*((?:ge|xe|et)-\d+\/\d+\/\d+)\s+\S+\s+[0-9a-f:.-]{11,17}\s+(\S+)\s+(\S+)\s*$/i);
   if(jm){
@@ -393,16 +437,21 @@ function parseCliChunk(chunk:string,idx:number):DiscoveredDevice|null{
   }
  }
 
- // 5. Parse own VLANs, interfaces, routes & OSPF summary metadata from `ownText`
+ // 5. Parse own VLANs, interfaces, routes, routing flag & OSPF summary from `ownText`
  let curIf:DiscoveredInterface|null=null;
  let curVlan:number|null=null;
  let inOspf=false;
+ let explicitNoRouting=false;
+ let explicitRouting=false;
  for(const rawLine of ownText.split('\n')){
   const t=rawLine.trim();
   if(!t||t.startsWith('!')||t.startsWith('#')){
    if(t==='!'){curIf=null;curVlan=null;inOspf=false;}
    continue;
   }
+  if(/^no ip routing$/i.test(t)){explicitNoRouting=true;explicitRouting=false;continue;}
+  if(/^ip routing$/i.test(t)){explicitRouting=true;explicitNoRouting=false;continue;}
+
   const vb=t.match(/^(\d{1,4})\s+([A-Za-z0-9_-]{2,32})\s+(?:active|act\/unsup)\b/i);
   if(vb){
    const vid=Number(vb[1]);
@@ -476,7 +525,6 @@ function parseCliChunk(chunk:string,idx:number):DiscoveredDevice|null{
    }else if((m=t.match(/^switchport trunk allowed vlan\s+(add\s+)?([\d,-]+)/i))){
     curIf.mode='trunk';
     const added=parseVlanListSpec(m[2]);
-    // `allowed vlan add 30` appends instead of overwriting!
     curIf.allowedVlans=m[1]?[...new Set([...(curIf.allowedVlans??[]),...added])]:added;
    }else if((m=t.match(/^switchport trunk native vlan\s+(\d+)/i))){
     curIf.nativeVlan=Number(m[1]);
@@ -490,12 +538,15 @@ function parseCliChunk(chunk:string,idx:number):DiscoveredDevice|null{
  const sviCount=ifaceArr.filter(x=>/^vlan\d+$/i.test(x.name)&&x.ip).length;
  const mgmtIp=ifaceArr.find(x=>/vlan99|mgmt|loopback0/i.test(x.name)&&x.ip)?.ip??ifaceArr.find(x=>x.ip)?.ip;
  const role=inferRole(name,model,ownText,sviCount);
- const rawConfigLines=extractConfigLines(ownText,vendor);
+ const extracted=extractConfigLines(ownText,vendor);
 
  return {
   name,vendor,model,role,mgmtIp,vlans,interfaces:ifaceArr,routes,
   ospf:ospfRid||ospfNets.length?{routerId:ospfRid,networks:ospfNets}:undefined,
-  neighbors,rawConfigLines,
+  neighbors,rawConfigLines:extracted.lines,
+  explicitNoRouting,explicitRouting,
+  droppedBlocks:extracted.dropped,
+  credsStripped:extracted.credsStripped,
  };
 }
 
@@ -506,32 +557,32 @@ function tierOf(role:DiscoveredRole):number{
  return 3;
 }
 
-/** Match a CLI port hint (`Gi1/0/1`, `Te0/0/5`, `Ethernet49/1`, `ge-0/0/0`, `1/1/1`) to the exact internal board port using `cliName`.
- *  Excludes management/OOB/BMC/iDRAC ports so data cables NEVER land on iDRAC or Console! */
-function pickBoardPort(dev:Device,used:Set<string>,hint:string,wantFiber:boolean):{port?:string;exact:boolean}{
+/** Find an exact `cliName` or internal slot match on `dev` without consuming it yet (used for 2-pass exact-first port placement!). */
+function findExactBoardPort(dev:Device,used:Set<string>,hint:string):string|undefined{
  const all=ports(dev).filter(p=>!/^(Console|Mgmt|OOB|USB|Aux|iDRAC|iLO|BMC)/i.test(p)&&!used.has(p));
- if(!all.length)return {exact:false};
  const nk=normPortKey(hint);
  const nameOf=(p:string)=>{try{return cliName(dev,p);}catch{return p;}};
+ return all.find(p=>normPortKey(nameOf(p))===nk||normPortKey(p)===nk);
+}
 
- // 1. Exact match against real vendor CLI name (`cliName(dev, p)`) or internal slot name (`p`)
- const exact=all.find(p=>normPortKey(nameOf(p))===nk||normPortKey(p)===nk);
- if(exact)return {port:exact,exact:true};
-
- // 2. Trailing slot/port number match within the same medium family
+/** Fallback port picker used ONLY in Pass 2 after every exact-matching link has already claimed its true port! */
+function pickFallbackBoardPort(dev:Device,used:Set<string>,hint:string,wantFiber:boolean):string|undefined{
+ const all=ports(dev).filter(p=>!/^(Console|Mgmt|OOB|USB|Aux|iDRAC|iLO|BMC)/i.test(p)&&!used.has(p));
+ if(!all.length)return undefined;
+ const nameOf=(p:string)=>{try{return cliName(dev,p);}catch{return p;}};
  const num=hint.match(/(\d+)$/)?.[1];
  if(num){
   const byNum=all.find(p=>{
    const cn=nameOf(p);
    return (cn.endsWith(`/${num}`)||cn.endsWith(num))&&(!wantFiber||/^(Te|Xe|Et|SFP|Fo|Hu|1\/1\/49|Ethernet49)/i.test(cn)||/^Fo/i.test(p));
   });
-  if(byNum)return {port:byNum,exact:false};
+  if(byNum)return byNum;
  }
  if(wantFiber){
   const fib=all.find(p=>/^Fo|^SFP|^QSFP/i.test(p)||/^(Te|Xe|SFP|QSFP|Fo|Hu|Ethernet49|1\/1\/49)/i.test(nameOf(p)));
-  if(fib)return {port:fib,exact:false};
+  if(fib)return fib;
  }
- return {port:all[0],exact:false};
+ return all[0];
 }
 
 function cablePrefsForPorts(a:Device,pa:string,b:Device,pb:string):CableType[]{
@@ -542,26 +593,28 @@ function cablePrefsForPorts(a:Device,pa:string,b:Device,pb:string):CableType[]{
  return isFib(a,pa)&&isFib(b,pb)?['om4-lc-lc','os2-lc-lc','sfp28-dac','cat6-ethernet']:['cat6-ethernet','om4-lc-lc','os2-lc-lc','sfp28-dac'];
 }
 
-/** Replay a device's real vendor CLI config lines through `runLiveCli` so `ip routing`, Loopback0, HSRP/VRRP, OSPF (all 4 brands), ACLs, NAT, LACP & STP are faithfully restored! */
-function replayDeviceCli(board:Board,devId:string,lines:string[]):{board:Board;skipped:number}{
+/** Replay a device's real vendor CLI config lines through `runLiveCli` (ignoring benign PortFast/SYS notices; naming skipped lines clearly). */
+function replayDeviceCli(board:Board,devId:string,lines:string[]):{board:Board;skippedLines:string[]}{
  const dev=board.devices.find(d=>d.id===devId);
- if(!dev||!lines.length||dev.kind==='workstation'||dev.kind==='server'||dev.kind==='ap')return {board,skipped:0};
+ if(!dev||!lines.length||dev.kind==='workstation'||dev.kind==='server'||dev.kind==='ap')return {board,skippedLines:[]};
  const fl=flavorOf(dev);
  const rt=createNetRuntime();
- let b=board,sess=consoleStartCli(dev),skipped=0;
+ let b=board,sess=consoleStartCli(dev);
+ const skippedLines:string[]=[];
  const run=(cmd:string)=>{
   const r=runLiveCli(b,devId,sess,cmd,rt);
   b=r.board;sess=r.session;
-  if(/(invalid|incomplete|unknown|syntax error|refused|not recognized|error:|% )/i.test(r.output)&&!/^%SYS-5-CONFIG_I/i.test(r.output.trim())){
-   skipped++;
+  const out=r.output.trim();
+  const benign=/^(?:%SYS-5-CONFIG_I|%Warning:\s*portfast|%SSH-5-ENABLED|The name for the keys|% The key modulus|% Generating)/i.test(out);
+  if(!benign&&/(invalid|incomplete|unknown|syntax error|refused|not recognized|error:|% )/i.test(out)){
+   skippedLines.push(cmd.trim());
   }
  };
  if(fl==='junos'){
   run('configure');
   for(const raw of lines){
    const t=raw.trim();
-   if(!t||t.startsWith('#'))continue;
-   if(/^set system host-name\b/i.test(t))continue; // keep canonical name
+   if(!t||t.startsWith('#')||/^set system host-name\b/i.test(t))continue;
    run(t);
   }
   run('commit');
@@ -575,15 +628,15 @@ function replayDeviceCli(board:Board,devId:string,lines:string[]):{board:Board;s
     if(t==='!')backToConfig();
     continue;
    }
-   if(/^hostname\b/i.test(t))continue; // keep canonical name
-   if(/^(interface |vlan |router |ip access-list |access-list |spanning-tree|ip nat |ip route |ip routing|ip default-gateway|ntp |logging |line vty)/i.test(t)&&!raw.startsWith(' ')&&!raw.startsWith('\t')){
+   if(/^hostname\b/i.test(t))continue;
+   if(/^(interface |vlan |router |ip access-list |access-list |spanning-tree|ip nat |ip dhcp |ip route |(?:no )?ip routing|ip default-gateway|ntp |logging |line vty)/i.test(t)&&!raw.startsWith(' ')&&!raw.startsWith('\t')){
     backToConfig();
    }
    run(t);
   }
   run('end');
  }
- return {board:b,skipped};
+ return {board:b,skippedLines};
 }
 
 /** Convert parsed devices into a clean, deduplicated, tiered, simulatable Network Atlas `Board` tagged for Live Ops mode. */
@@ -592,20 +645,27 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   return fail('No recognized network devices found. Paste show cdp/lldp neighbors detail, show running-config, or an Atlas Collector JSON snapshot.');
  }
 
- // Merge duplicate device names & materialize neighbor-only devices (inferred)
  const devMap=new Map<string,DiscoveredDevice>();
  for(const d of inputDevices){
   const key=cleanName(d.name);
   if(!key)continue;
   const existing=devMap.get(key);
   if(!existing){
-   devMap.set(key,{...d,name:key,vlans:{...d.vlans},interfaces:[...d.interfaces],routes:[...d.routes],neighbors:[...d.neighbors],rawConfigLines:d.rawConfigLines?[...d.rawConfigLines]:undefined});
+   devMap.set(key,{
+    ...d,name:key,vlans:{...d.vlans},interfaces:[...d.interfaces],routes:[...d.routes],neighbors:[...d.neighbors],
+    rawConfigLines:d.rawConfigLines?[...d.rawConfigLines]:undefined,
+    droppedBlocks:d.droppedBlocks?[...d.droppedBlocks]:undefined,
+   });
   }else{
    Object.assign(existing.vlans,d.vlans);
    existing.interfaces.push(...d.interfaces);
    existing.routes.push(...d.routes);
    existing.neighbors.push(...d.neighbors);
    if(d.rawConfigLines?.length)existing.rawConfigLines=[...(existing.rawConfigLines??[]),...d.rawConfigLines];
+   if(d.droppedBlocks?.length)existing.droppedBlocks=[...new Set([...(existing.droppedBlocks??[]),...d.droppedBlocks])];
+   if(d.credsStripped)existing.credsStripped=true;
+   if(d.explicitNoRouting){existing.explicitNoRouting=true;existing.explicitRouting=false;}
+   if(d.explicitRouting){existing.explicitRouting=true;existing.explicitNoRouting=false;}
    if(!existing.model&&d.model)existing.model=d.model;
    if(!existing.mgmtIp&&d.mgmtIp)existing.mgmtIp=d.mgmtIp;
    if(existing.inferred&&!d.inferred)existing.inferred=false;
@@ -613,6 +673,7 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
  }
  if(!devMap.size)return fail('No valid device names found in the capture.');
 
+ // Materialize neighbor-only devices (inferred)
  for(const d of [...devMap.values()]){
   for(const nb of d.neighbors){
    const rName=cleanName(nb.remoteDevice);
@@ -629,7 +690,7 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   }
  }
 
- // Deduplicate bidirectional neighbor links (A:p1 <-> B:p2 == B:p2 <-> A:p1)
+ // Deduplicate bidirectional neighbor links
  const linkSet=new Set<string>();
  const links:{a:string;pa:string;b:string;pb:string;protocol:'lldp'|'cdp'}[]=[];
  for(const d of devMap.values()){
@@ -645,7 +706,7 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   }
  }
 
- // Tiered auto-layout (Edge/FW -> Core -> Access -> AP/Server)
+ // Tiered auto-layout
  const allDevs=[...devMap.values()];
  const tiers:DiscoveredDevice[][]=[[],[],[],[]];
  for(const d of allDevs)tiers[tierOf(d.role)].push(d);
@@ -659,15 +720,17 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   row.forEach((d,i)=>pos.set(d.name,{x:startX+i*spacing,y:tierY[ti]}));
  });
 
- // Build real Network Atlas Board using Kit
  const k=new Kit();
  const idByName=new Map<string,string>();
  const usedPorts=new Map<string,Set<string>>();
  const warnings:string[]=[];
  const allVlans=new Set<number>();
  const subnets=new Set<string>();
+ let anyCredsStripped=false;
 
  for(const d of allDevs){
+  if(d.credsStripped)anyCredsStripped=true;
+  if(d.droppedBlocks?.length)warnings.push(`${d.name}: skipped unsupported config block(s): ${d.droppedBlocks.join(', ')}.`);
   const hw=matchHardwareModel(d);
   if(!hw.matched)warnings.push(`${d.name}: unrecognized model "${d.model??'unknown'}" — mapped to ${hw.label}.`);
   const xy=pos.get(d.name)??{x:240,y:240};
@@ -690,10 +753,7 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   }else{
    for(const [vidStr,vname] of Object.entries(d.vlans)){
     const vid=Number(vidStr);
-    if(vid>=1&&vid<=4094){
-     allVlans.add(vid);
-     (net.vlans??={})[String(vid)]=vname;
-    }
+    if(vid>=1&&vid<=4094){allVlans.add(vid);(net.vlans??={})[String(vid)]=vname;}
    }
    let sviCount=0;
    for(const inf of d.interfaces){
@@ -709,40 +769,49 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
      subnets.add(inf.ip.split('.').slice(0,3).join('.')+'.0/24');
     }
    }
-   if(sviCount>=2||d.role==='core-switch')net.ipRouting=true;
+   // Honor real config routing state! NEVER force `ipRouting=true` when `no ip routing` or a config without `ip routing` was captured!
+   const hasCfg=Boolean(d.rawConfigLines&&d.rawConfigLines.length>0);
+   if(d.explicitNoRouting){
+    net.ipRouting=false;
+   }else if(d.explicitRouting){
+    net.ipRouting=true;
+   }else if(!hasCfg&&(sviCount>=2||d.role==='core-switch')){
+    net.ipRouting=true;
+   }
    if(d.routes.length)net.routes=d.routes.map(r=>({...r}));
    if(d.ospf&&(d.ospf.routerId||d.ospf.networks.length)){
     net.ospf={pid:1,routerId:d.ospf.routerId,networks:d.ospf.networks.map(w=>({...w}))};
    }
   }
  }
+ if(anyCredsStripped)warnings.unshift('Credentials/passwords were stripped on import and are not stored in the board.');
 
- // Wire all deduplicated discovered links matching exact CLI port names first!
+ // TWO-PASS LINK PLACEMENT:
+ // Pass 1 places ALL exact-matching links first so a guessed port can NEVER steal another link's real port!
  const appliedLinks:{a:string;pa:string;b:string;pb:string;protocol:'lldp'|'cdp'}[]=[];
- for(const lk of links){
+ const deferred:typeof links=[];
+
+ const wireOne=(lk:typeof links[number],allowFallback:boolean)=>{
   const idA=idByName.get(lk.a),idB=idByName.get(lk.b);
-  if(!idA||!idB)continue;
+  if(!idA||!idB)return;
   const devA=k.d(idA),devB=k.d(idB);
+  const exA=findExactBoardPort(devA,usedPorts.get(lk.a)!,lk.pa);
+  const exB=findExactBoardPort(devB,usedPorts.get(lk.b)!,lk.pb);
+  if(!allowFallback&&(!exA||!exB)){deferred.push(lk);return;}
   const wantFiber=(devA.kind==='switch'&&devB.kind==='switch')||(devA.kind==='router'&&devB.kind==='switch');
-  const pickA=pickBoardPort(devA,usedPorts.get(lk.a)!,lk.pa,wantFiber);
-  const pickB=pickBoardPort(devB,usedPorts.get(lk.b)!,lk.pb,wantFiber);
-  if(!pickA.port||!pickB.port){
-   warnings.push(`Link ${lk.a} ↔ ${lk.b}: ran out of free data ports.`);
-   continue;
-  }
-  const prefs=cablePrefsForPorts(devA,pickA.port,devB,pickB.port);
+  const pA=exA??pickFallbackBoardPort(devA,usedPorts.get(lk.a)!,lk.pa,wantFiber);
+  const pB=exB??pickFallbackBoardPort(devB,usedPorts.get(lk.b)!,lk.pb,wantFiber);
+  if(!pA||!pB){warnings.push(`Link ${lk.a} ↔ ${lk.b}: ran out of free data ports.`);return;}
+  const prefs=cablePrefsForPorts(devA,pA,devB,pB);
   let wired:{pa:string;pz:string};
-  let fellBack=!pickA.exact||!pickB.exact;
+  let fellBack=!exA||!exB;
   try{
-   wired=k.link(idA,idB,prefs,{pa:pickA.port,pz:pickB.port});
+   wired=k.link(idA,idB,prefs,{pa:pA,pz:pB});
   }catch{
+   if(!allowFallback){deferred.push(lk);return;}
    fellBack=true;
-   try{
-    wired=k.link(idA,idB,['om4-lc-lc','os2-lc-lc','cat6-ethernet','sfp28-dac']);
-   }catch{
-    warnings.push(`Link ${lk.a} ↔ ${lk.b}: no compatible free ports found.`);
-    continue;
-   }
+   try{wired=k.link(idA,idB,['om4-lc-lc','os2-lc-lc','cat6-ethernet','sfp28-dac']);}
+   catch{warnings.push(`Link ${lk.a} ↔ ${lk.b}: no compatible free ports found.`);return;}
   }
   const realA=wired.pa,realB=wired.pz;
   usedPorts.get(lk.a)!.add(realA);
@@ -756,7 +825,6 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   }
   appliedLinks.push({a:lk.a,pa:realA,b:lk.b,pb:realB,protocol:lk.protocol});
 
-  // Apply parsed interface IP / trunk / access profile onto the wired board port
   const applyPortCfg=(src:DiscoveredDevice,boardDev:Device,origHint:string,mappedPort:string,peerDev:Device)=>{
    const inf=src.interfaces.find(x=>normPortKey(x.name)===normPortKey(origHint));
    if(inf?.ip&&inf.mode==='routed'){
@@ -772,9 +840,12 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   };
   applyPortCfg(devMap.get(lk.a)!,k.d(idA),lk.pa,realA,k.d(idB));
   applyPortCfg(devMap.get(lk.b)!,k.d(idB),lk.pb,realB,k.d(idA));
- }
+ };
 
- // Replay each device's real CLI config lines through `runLiveCli` to restore full routing, Loopback0, HSRP/VRRP, OSPF (all 4 brands), ACLs, NAT, LACP & STP!
+ for(const lk of links)wireOne(lk,false);
+ for(const lk of deferred)wireOne(lk,true);
+
+ // Replay each device's real CLI config lines through `runLiveCli`
  let workingBoard=k.b;
  for(const d of allDevs){
   if(!d.rawConfigLines?.length)continue;
@@ -782,9 +853,16 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   if(!devId)continue;
   const rep=replayDeviceCli(workingBoard,devId,d.rawConfigLines);
   workingBoard=rep.board;
-  if(rep.skipped>0)warnings.push(`${d.name}: ${rep.skipped} unsupported CLI line(s) skipped during twin replay.`);
+  if(rep.skippedLines.length>0){
+   const preview=rep.skippedLines.slice(0,3).join('; ');
+   warnings.push(`${d.name}: skipped ${rep.skippedLines.length} CLI line(s) (${preview}${rep.skippedLines.length>3?'…':''}).`);
+  }
+  // Enforce explicit `no ip routing` even after replay
+  if(d.explicitNoRouting){
+   const fd=workingBoard.devices.find(x=>x.id===devId);
+   if(fd?.net)fd.net.ipRouting=false;
+  }
  }
- // Re-collect any VLANs/subnets added during CLI replay
  for(const dv of workingBoard.devices){
   for(const vidStr of Object.keys(dv.net?.vlans??{})){const v=Number(vidStr);if(v>=1&&v<=4094)allVlans.add(v);}
   for(const s of Object.values(dv.net?.svis??{})){if(s.ip)subnets.add(s.ip.split('.').slice(0,3).join('.')+'.0/24');}
@@ -961,7 +1039,7 @@ router ospf 1
 Device ID: CORE-SW1.corp.local
 IP address: 10.50.99.1
 Platform: Arista DCS-7280SR3-48YC8
-Interface: TenGigabitEthernet0/0/4,  Port ID (outgoing port): Ethernet49/1
+Interface: TenGigabitEthernet0/0/4,  Port ID (outgoing port): Ethernet48
 
 # --- DEVICE: CORE-SW1 (Arista EOS) ---
 hostname CORE-SW1
@@ -979,7 +1057,7 @@ interface Vlan20
  ip address 10.50.20.1/24
 interface Vlan99
  ip address 10.50.99.1/24
-interface Ethernet49/1
+interface Ethernet48
  no switchport
  ip address 10.50.250.2/30
 interface Ethernet1
@@ -1039,34 +1117,39 @@ export const SAMPLE_COLLECTOR_JSON=JSON.stringify({
  devices:[
   {
    name:'HQ-FW1',vendor:'juniper',model:'SRX1500',role:'firewall',mgmtIp:'10.80.99.1',
-   interfaces:[{name:'ge-0/0/1',ip:'10.80.250.1',mask:'255.255.255.252',mode:'routed'}],
+   interfaces:[
+    {name:'xe-0/0/16',ip:'10.80.250.1',mask:'255.255.255.252',mode:'routed'},
+    {name:'xe-0/0/17',ip:'10.80.250.5',mask:'255.255.255.252',mode:'routed'},
+   ],
    neighbors:[
-    {localPort:'ge-0/0/1',remoteDevice:'CORE-SW1',remotePort:'1/1/49',protocol:'lldp'},
-    {localPort:'ge-0/0/2',remoteDevice:'CORE-SW2',remotePort:'xe-0/2/0',protocol:'lldp'},
+    {localPort:'xe-0/0/16',remoteDevice:'CORE-SW1',remotePort:'1/1/1',protocol:'lldp'},
+    {localPort:'xe-0/0/17',remoteDevice:'CORE-SW2',remotePort:'xe-0/2/0',protocol:'lldp'},
    ],
   },
   {
    name:'CORE-SW1',vendor:'aruba',model:'CX-8325',role:'core-switch',mgmtIp:'10.80.99.2',
    vlans:{'10':'CORP','20':'SERVERS','30':'WIFI','99':'MGMT'},
    interfaces:[
-    {name:'Vlan10',ip:'10.80.10.2',mask:'255.255.255.0'},
-    {name:'Vlan20',ip:'10.80.20.2',mask:'255.255.255.0'},
+    {name:'Vlan10',ip:'10.80.10.1',mask:'255.255.255.0'},
+    {name:'Vlan20',ip:'10.80.20.1',mask:'255.255.255.0'},
     {name:'Vlan99',ip:'10.80.99.2',mask:'255.255.255.0'},
-    {name:'1/1/49',ip:'10.80.250.2',mask:'255.255.255.252',mode:'routed'},
-    {name:'1/1/1',mode:'trunk',allowedVlans:[10,20,30,99]},
+    {name:'1/1/1',ip:'10.80.250.2',mask:'255.255.255.252',mode:'routed'},
+    {name:'1/1/2',mode:'trunk',allowedVlans:[10,20,30,99]},
+    {name:'1/1/3',mode:'trunk',allowedVlans:[10,20,30,99]},
    ],
    neighbors:[
     {localPort:'1/1/2',remoteDevice:'CORE-SW2',remotePort:'xe-0/2/1',protocol:'lldp'},
-    {localPort:'1/1/1',remoteDevice:'ACC-FL1',remotePort:'Te1/1/1',protocol:'lldp'},
+    {localPort:'1/1/3',remoteDevice:'ACC-FL1',remotePort:'Te1/1/1',protocol:'lldp'},
    ],
   },
   {
    name:'CORE-SW2',vendor:'juniper',model:'EX4400-48P',role:'core-switch',mgmtIp:'10.80.99.3',
    vlans:{'10':'CORP','20':'SERVERS','30':'WIFI','99':'MGMT'},
    interfaces:[
-    {name:'Vlan10',ip:'10.80.10.3',mask:'255.255.255.0'},
-    {name:'Vlan20',ip:'10.80.20.3',mask:'255.255.255.0'},
+    {name:'Vlan30',ip:'10.80.30.1',mask:'255.255.255.0'},
     {name:'Vlan99',ip:'10.80.99.3',mask:'255.255.255.0'},
+    {name:'xe-0/2/0',ip:'10.80.250.6',mask:'255.255.255.252',mode:'routed'},
+    {name:'xe-0/2/2',mode:'trunk',allowedVlans:[10,20,30,99]},
    ],
    neighbors:[
     {localPort:'xe-0/2/2',remoteDevice:'ACC-FL2',remotePort:'Ethernet49',protocol:'lldp'},
@@ -1074,14 +1157,22 @@ export const SAMPLE_COLLECTOR_JSON=JSON.stringify({
   },
   {
    name:'ACC-FL1',vendor:'cisco',model:'C9300-48P',role:'switch',mgmtIp:'10.80.99.11',
-   vlans:{'10':'CORP','30':'WIFI','99':'MGMT'},
-   interfaces:[{name:'Vlan99',ip:'10.80.99.11',mask:'255.255.255.0'}],
+   vlans:{'10':'CORP','20':'SERVERS','30':'WIFI','99':'MGMT'},
+   interfaces:[
+    {name:'Vlan99',ip:'10.80.99.11',mask:'255.255.255.0'},
+    {name:'Te1/1/1',mode:'trunk',allowedVlans:[10,20,30,99]},
+    {name:'Gi1/0/1',mode:'access',vlan:20},
+   ],
    neighbors:[{localPort:'Gi1/0/1',remoteDevice:'DB-SRV1',remotePort:'eth0',remotePlatform:'Dell Server',remoteIp:'10.80.20.10',protocol:'lldp'}],
   },
   {
    name:'ACC-FL2',vendor:'arista',model:'CCS-720XP-48ZC2',role:'switch',mgmtIp:'10.80.99.12',
-   vlans:{'10':'CORP','30':'WIFI','99':'MGMT'},
-   interfaces:[{name:'Vlan99',ip:'10.80.99.12',mask:'255.255.255.0'}],
+   vlans:{'10':'CORP','20':'SERVERS','30':'WIFI','99':'MGMT'},
+   interfaces:[
+    {name:'Vlan99',ip:'10.80.99.12',mask:'255.255.255.0'},
+    {name:'Ethernet49',mode:'trunk',allowedVlans:[10,20,30,99]},
+    {name:'Ethernet1',mode:'access',vlan:30},
+   ],
    neighbors:[{localPort:'Ethernet1',remoteDevice:'AP-FLOOR2',remotePort:'eth0',remotePlatform:'Cisco CW9166I AP',remoteIp:'10.80.30.20',protocol:'lldp'}],
   },
  ],

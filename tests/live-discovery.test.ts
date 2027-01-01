@@ -45,7 +45,7 @@ test('v84: SAMPLE_OFFICE_CLI maps exact ports (no iDRAC), deduplicates links, ro
  assert.equal(cliName(edge,edgePort),'Te0/0/4');
 
  // Bidirectional deduplication
- const withDup=SAMPLE_OFFICE_CLI+`\n# --- DEVICE: CORE-SW1 ---\n-------------------------\nDevice ID: EDGE-R1\nInterface: Ethernet49/1,  Port ID (outgoing port): TenGigabitEthernet0/0/4\n`;
+ const withDup=SAMPLE_OFFICE_CLI+`\n# --- DEVICE: CORE-SW1 ---\n-------------------------\nDevice ID: EDGE-R1\nInterface: Ethernet48,  Port ID (outgoing port): TenGigabitEthernet0/0/4\n`;
  const resDup=parseDiscoveryInput(withDup,'Branch Office');
  assert.equal(resDup.ok,true);
  assert.equal(resDup.links.length,5);
@@ -176,11 +176,121 @@ test('v84: malformed Collector JSON never throws across 10 bad shapes',()=>{
   assert.equal(r.ok,false,`expected error for malformed input: ${raw}`);
   assert.ok(r.error&&r.error.length>5);
  }
- // Valid SAMPLE_COLLECTOR_JSON still passes
+ // Valid SAMPLE_COLLECTOR_JSON still passes AND both DB-SRV1 and AP-FLOOR2 reach their gateways!
  const ok=parseDiscoveryInput(SAMPLE_COLLECTOR_JSON,'Multi-Vendor Campus');
  assert.equal(ok.ok,true,ok.error);
  assert.equal(ok.devices.length,7);
  assert.equal(ok.links.length,7);
+ const db=ok.board.devices.find(d=>d.name==='DB-SRV1')!;
+ const ap2=ok.board.devices.find(d=>d.name==='AP-FLOOR2')!;
+ assert.equal(ask(ok.board,db.id,'10.80.20.1').yes,true,`DB-SRV1 should reach its gateway: ${ask(ok.board,db.id,'10.80.20.1').say}`);
+ assert.equal(ask(ok.board,ap2.id,'10.80.30.1').yes,true,`AP-FLOOR2 should reach its gateway: ${ask(ok.board,ap2.id,'10.80.30.1').say}`);
+});
+
+test('v84: Blocker 1-6 regressions — no ip routing, prompt split, NX-OS Local Port id vs Port id, Aruba detail, exact-first ports, dropped-block warn, credential strip & prose reject',()=>{
+ // Blocker 2: `no ip routing` must stay off even with 2 SVIs!
+ const noRoute=`
+hostname L2-ONLY
+Model Number : C9300-48P
+no ip routing
+vlan 10,20
+interface Vlan10
+ ip address 10.1.10.1 255.255.255.0
+interface Vlan20
+ ip address 10.1.20.1 255.255.255.0
+`;
+ const nr=parseDiscoveryInput(noRoute);
+ assert.equal(nr.ok,true,nr.error);
+ assert.equal(nr.board.devices[0].net?.ipRouting,false,'no ip routing must not be forced on');
+
+ // Blocker 3: Prompt-name change without `hostname` splits into 2 distinct switches
+ const twoPrompts=`
+SW-A#show version
+Model Number : C9300-48P
+SW-A#show cdp neighbors detail
+-------------------------
+Device ID: SW-B
+Interface: TenGigabitEthernet1/1/1,  Port ID (outgoing port): TenGigabitEthernet1/1/1
+SW-B#show version
+Model Number : C9300-48P
+SW-B#show cdp neighbors detail
+-------------------------
+Device ID: SW-C
+Interface: TenGigabitEthernet1/1/2,  Port ID (outgoing port): TenGigabitEthernet1/1/1
+`;
+ const tp=parseDiscoveryInput(twoPrompts);
+ assert.equal(tp.ok,true,tp.error);
+ assert.deepEqual(tp.devices.map(d=>d.name).sort(),['SW-A','SW-B','SW-C']);
+ assert.ok(tp.links.some(l=>(l.a==='SW-B'&&l.b==='SW-C')||(l.a==='SW-C'&&l.b==='SW-B')),'SW-C neighbor must attach to SW-B, not SW-A');
+
+ // Blocker 4: NX-OS `Local Port id:` vs `Port id:` AND Aruba `Port :` detail blocks
+ const nxosLldp=`
+hostname N9K-A
+Model Number : N9K-C93180YC-FX3
+Chassis id: 0011.2233.4455
+Port id: Ethernet1/11
+Local Port id: Ethernet1/1
+System Name: N9K-B(FDO24190123)
+`;
+ const nx=parseDiscoveryInput(nxosLldp);
+ assert.equal(nx.ok,true,nx.error);
+ assert.equal(nx.links.length,1);
+ assert.equal(nx.devices.find(d=>d.name==='N9K-A')!.neighbors[0].localPort,'Ethernet1/1');
+ assert.equal(nx.devices.find(d=>d.name==='N9K-A')!.neighbors[0].remotePort,'Ethernet1/11');
+
+ const arubaDetail=`
+hostname ARUBA-1
+Model: CX-8325
+Port : 1/1/1
+Neighbor Port-ID : 1/1/1
+Neighbor System-Name : ARUBA-2
+Port : 1/1/2
+Neighbor Port-ID : 1/1/2
+Neighbor System-Name : ARUBA-2
+`;
+ const ar=parseDiscoveryInput(arubaDetail);
+ assert.equal(ar.ok,true,ar.error);
+ assert.equal(ar.links.length,2,'both Aruba detail blocks must parse');
+
+ // Blocker 5: Exact port match placed BEFORE fallback guess (guessed port must NOT steal Ethernet1!)
+ const exactFirst=`
+hostname CORE-E1
+Hardware: Arista DCS-7280SR3-48YC8
+Local Intf: Ethernet99/9
+Port id: TenGigabitEthernet1/1/1
+System Name: SW-BADPORT
+-------------------------
+Local Intf: Ethernet1
+Port id: TenGigabitEthernet1/1/1
+System Name: SW-REALPORT
+`;
+ const ef=parseDiscoveryInput(exactFirst);
+ assert.equal(ef.ok,true,ef.error);
+ const coreE=ef.board.devices.find(d=>d.name==='CORE-E1')!;
+ const realSw=ef.board.devices.find(d=>d.name==='SW-REALPORT')!;
+ const realCable=ef.board.cables.find(c=>(c.a.device===coreE.id&&c.b.device===realSw.id)||(c.b.device===coreE.id&&c.a.device===realSw.id))!;
+ const coreRealPort=realCable.a.device===coreE.id?realCable.a.port:realCable.b.port;
+ assert.equal(cliName(coreE,coreRealPort),'Ethernet1','exact Ethernet1 link must not be stolen by earlier unknown port');
+
+ // Blocker 6 + Security: unsupported config block warned, credentials stripped, plain sentence rejected
+ const secCfg=`
+hostname SEC-SW1
+Model Number : C9300-48P
+username admin privilege 15 secret SuperSecret99!
+enable secret VaultPass42!
+crypto isakmp policy 10
+ encr aes 256
+!
+vlan 10
+ name CORP
+`;
+ const sr=parseDiscoveryInput(secCfg);
+ assert.equal(sr.ok,true,sr.error);
+ const jsonOut=serializeBoard(sr.board);
+ assert.ok(!jsonOut.includes('SuperSecret99')&&!jsonOut.includes('VaultPass42'),'passwords must never be stored in board');
+ assert.ok(sr.warnings.some(w=>/crypto isakmp/i.test(w)),'dropped unsupported block must be named in warnings');
+ assert.ok(sr.warnings.some(w=>/credentials|passwords/i.test(w)),'credential stripping must be noted');
+ assert.equal(parseDiscoveryInput('vlan 10 is for staff').ok,false,'plain English sentence must not map as a switch');
 });
 
 test('v84: atlas-collector.py works end-to-end against fake snmpwalk & ssh, preserves IP names & fails cleanly on bad SSH',()=>{
@@ -219,24 +329,56 @@ elif oid.endswith("4.1.1.7"): print('.1.0.8802.1.1.2.1.4.1.1.7.10.49.1 "Te1/1/1"
   assert.equal(parsedSnmp.devices.length,2);
   assert.equal(parsedSnmp.links.length,1);
 
-  // Fake ssh: two distinct IP seeds succeed (no hostname line -> must NOT merge into "192"!), third fails login
-  const fakeSsh=join(dir,'ssh');
-  writeFileSync(fakeSsh,`#!/usr/bin/env python3
+  // Fake ssh returning realistic prompt-driven output in atlas-collector.py's EXACT command order:
+  // show version (<Name> uptime is...) -> show cdp/lldp -> show ip interface brief -> show vlan brief!
+  const fakeSshOrder=join(dir,'ssh');
+  writeFileSync(fakeSshOrder,`#!/usr/bin/env python3
 import sys
 target = sys.argv[-1]
 if target.endswith("192.168.10.99"):
     sys.stderr.write("Permission denied\\n")
     sys.exit(255)
-print("Model Number : C9300-48P\\ninterface Vlan10\\n ip address " + target.split("@")[-1] + " 255.255.255.0")
+if target.endswith("192.168.10.1"):
+    print("""CORE-SW1#show version
+CORE-SW1 uptime is 4 weeks, 2 days
+Model Number : C9300-48P
+CORE-SW1#show cdp neighbors detail
+-------------------------
+Device ID: ACC-SW1.corp.local
+Interface: TenGigabitEthernet1/1/1,  Port ID (outgoing port): TenGigabitEthernet1/1/1
+CORE-SW1#show ip interface brief
+Vlan10                 10.70.10.1      YES manual up                    up
+Vlan20                 10.70.20.1      YES manual up                    up
+CORE-SW1#show vlan brief
+VLAN Name                             Status    Ports
+10   STAFF                            active    Gi1/0/1
+20   SERVERS                          active    Gi1/0/2""")
+else:
+    print("""ACC-SW1#show version
+ACC-SW1 uptime is 2 weeks
+Model Number : C9300-48P
+ACC-SW1#show cdp neighbors detail
+-------------------------
+Device ID: CORE-SW1.corp.local
+Interface: TenGigabitEthernet1/1/1,  Port ID (outgoing port): TenGigabitEthernet1/1/1
+ACC-SW1#show ip interface brief
+Vlan10                 10.70.10.11     YES manual up                    up
+ACC-SW1#show vlan brief
+VLAN Name                             Status    Ports
+10   STAFF                            active    Gi1/0/1""")
 `,'utf8');
-  chmodSync(fakeSsh,0o755);
+  chmodSync(fakeSshOrder,0o755);
 
   const outSsh=join(dir,'ssh.json');
   const sshRun=spawnSync('python3',[script,'--confirm-authorized','--mode','ssh','--seeds','192.168.10.1,192.168.10.2,192.168.10.99','--user','admin','--out',outSsh],{encoding:'utf8',env});
   assert.equal(sshRun.status,0,`ssh collector failed: ${sshRun.stderr}`);
-  const parsedSsh=parseDiscoveryInput(readFileSync(outSsh,'utf8'),'SSH Test');
+  const parsedSsh=parseDiscoveryInput(readFileSync(outSsh,'utf8'),'SSH Order Test');
   assert.equal(parsedSsh.ok,true,parsedSsh.error);
-  assert.deepEqual(parsedSsh.devices.map(d=>d.name).sort(),['192.168.10.1','192.168.10.2'],'distinct IPs must NOT merge into 192');
+  // MUST produce exactly 2 devices by hostname (CORE-SW1 & ACC-SW1 — NEVER duplicated with 192.168.10.1!), 1 link, AND VLANs 10 & 20 + SVI IPs preserved!
+  assert.deepEqual(parsedSsh.devices.map(d=>d.name).sort(),['ACC-SW1','CORE-SW1'],'SSH seeds with prompts must name by hostname, not duplicate by IP');
+  assert.equal(parsedSsh.links.length,1,'bidirectional link must deduplicate to 1');
+  assert.deepEqual(parsedSsh.vlans,[10,20],'VLANs after neighbor output must NOT be lost');
+  assert.equal(parsedSsh.board.devices.find(d=>d.name==='CORE-SW1')?.net?.svis?.['10']?.ip,'10.70.10.1','SVI IP after neighbor output must NOT be lost');
 
   // If ALL SSH seeds fail, collector MUST exit non-zero and write no file
   const failOut=join(dir,'fail.json');
