@@ -63,5 +63,6 @@ main.builder .lo-ops-btn:hover{background:#e3edf3;color:#0b1d28}
 
 @media (max-width:760px){
  .lo-grid{grid-template-columns:1fr}
- .lo-ops-bar{border-radius:12px;padding:6px 10px}
+ .lo-ops-bar{top:50px;left:8px;right:8px;transform:none;width:auto;max-width:none;border-radius:10px;padding:5px 8px;gap:5px;font-size:11px}
+ .lo-ops-meta{display:none}
 }

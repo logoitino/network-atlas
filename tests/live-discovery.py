@@ -108,7 +108,20 @@ with sync_playwright() as p:
     pdlg.get_by_role('button', name='Load sample office capture').click()
     assert LP.no_hscroll(), 'phone horizontal scroll in Live Ops dialog'
     pdlg.get_by_role('button', name='Map discovered network in Live Ops →').click()
-    expect(ph.get_by_role('region', name='Live Ops status')).to_be_visible()
+    pbar = ph.get_by_role('region', name='Live Ops status')
+    expect(pbar).to_be_visible()
+    ph.wait_for_timeout(500)
+    pbbox = pbar.bounding_box()
+    assert pbbox is not None
+    pcovered = ph.evaluate('''(bb) => {
+      const bad = [];
+      for (const g of document.querySelectorAll('svg.builder-diagram g[data-device]')) {
+        const r = g.getBoundingClientRect();
+        if (!(r.right <= bb.x || r.left >= bb.x + bb.width || r.bottom <= bb.y || r.top >= bb.y + bb.height)) bad.push(g.getAttribute('data-device'));
+      }
+      return bad;
+    }''', pbbox)
+    assert not pcovered, f'Phone devices overlapped by Live Ops bar: {pcovered}'
     assert LP.no_hscroll(), 'phone horizontal scroll on Live Ops map'
     ph.screenshot(path=str(OUT / 'v84-phone.png'))
     assert not LP.errors, LP.errors

@@ -1644,7 +1644,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   if(pass&&view==='network'){const k=Math.min(mapSize.w*fitTo.zoom/BASE_W,mapSize.h*fitTo.zoom/BASE_H),r=document.querySelector('main.builder .tool-rail')?.getBoundingClientRect(),o=diagram.current?.getBoundingClientRect(),
     edge=r&&o&&r.height>r.width&&r.left<o.left+60?r.right-o.left+8:0;if(edge&&(railGap||mapSize.w/2+(minX-fitTo.x-BASE_W/fitTo.zoom/2)*k<edge))railGap=Math.max(railGap,edge/k);}
   const left=minX-Math.max(railGap,show2D?60:30)-padL-padRail;
-  const minYf=minY-(phone?(maxY0-minY)*.22+24:dockShown?30:16)-(keep&&keep.size>1&&!phone?(maxY0-minY)*64/Math.max(200,mapSize.h-64)+24:0)-(board.liveOps&&!phone?(maxY0-minY)*.14+38:0) /* v48 QA P2-2 + v84 Live Ops bar clearance */; // phone: the tool rail sits over the top strip · v46 QA P2-15: a framed group gets room for the selection bar above it
+  const minYf=minY-(phone?(maxY0-minY)*.22+24:dockShown?30:16)-(keep&&keep.size>1&&!phone?(maxY0-minY)*64/Math.max(200,mapSize.h-64)+24:0)-(board.liveOps?(maxY0-minY)*(phone?.36:.14)+(phone?84:38):0) /* v48 QA P2-2 + v84 Live Ops bar clearance (desktop & phone) */; // phone: the tool rail sits over the top strip · v46 QA P2-15: a framed group gets room for the selection bar above it
   // Keep gear clear of floating panels on the right and the legend/guide at the bottom.
   /* v48: a docked Mission Guide, PlacePanel or BootcampPanel (right dock > 720px; bottom sheet <= 720px) is measured so all framed gear stays 100% clear & clickable */
   const bcEl=document.querySelector<HTMLElement>('main.builder .bc-panel:not(.is-folded)');
