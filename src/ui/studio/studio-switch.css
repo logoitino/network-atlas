@@ -2,7 +2,8 @@
 .st-mode-seg button{min-height:28px;padding:0 8px;border:0;border-radius:7px;background:transparent;color:#33454d;font:600 12px system-ui,sans-serif;cursor:pointer}
 .st-mode-seg button[aria-pressed=true]{background:#fff;color:#0b6b4f;box-shadow:0 1px 2px rgba(15,30,38,.08)}
 .st-mode-seg button:hover:not([aria-pressed=true]){background:#e3ecee}
-/* the plans page styles every button in its sheet list: keep the switch's own look there */
+/* both pages style every button they hold: the switch keeps its own look on each */
 .plans .pl-sheets .st-mode-seg{margin:0 0 8px}
-.plans .pl-sheets .st-mode-seg button{width:auto;min-height:28px;padding:0 8px;border:0;border-radius:7px;background:transparent;color:#33454d;font:600 12px system-ui,sans-serif;text-align:center}
-.plans .pl-sheets .st-mode-seg button[aria-pressed=true]{background:#fff;color:#0b6b4f;box-shadow:0 1px 2px rgba(15,30,38,.08)}
+:is(main.studio .st-rail,.plans .pl-sheets) .st-mode-seg button{width:auto;min-height:28px;padding:0 8px;border:0;border-radius:7px;background:transparent;color:#33454d;font:600 12px system-ui,sans-serif;text-align:center;box-shadow:none}
+:is(main.studio .st-rail,.plans .pl-sheets) .st-mode-seg button[aria-pressed=true]{background:#fff;color:#0b6b4f;box-shadow:0 1px 2px rgba(15,30,38,.18)}
+:is(main.studio .st-rail,.plans .pl-sheets) .st-mode-seg button:hover:not([aria-pressed=true]){background:#e3ecee}
