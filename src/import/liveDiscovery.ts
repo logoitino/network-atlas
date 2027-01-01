@@ -12,6 +12,7 @@ import {createNetRuntime} from '../net/engine.ts';
 import type {NetConfig} from '../net/types.ts';
 import {seatCabledOptics} from '../opticsSeat.ts';
 import {markSaved} from '../planner/index.ts';
+import {isApplianceModel} from '../references.ts';
 import {Kit} from '../planner/kit.ts';
 import {STAND_IN,identify,mapName,parseSeen,type Draw,type ScanEntry,type Seen} from './scanFacts.ts';
 
@@ -178,7 +179,7 @@ export function matchHardwareModel(d:Pick<DiscoveredDevice,'vendor'|'model'|'rol
  if(/srx/i.test(m))return {kind:'firewall',modelKey:'srx1500',label:'Juniper SRX1500',matched:true};
  if(/forti|fg-/i.test(m))return {kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F',matched:true};
  if(/pa-\d|palo/i.test(m))return {kind:'firewall',modelKey:'pa-3220',label:'Palo Alto PA-3220',matched:true};
- if(/udm/i.test(m))return {kind:'firewall',modelKey:'udm-pro-max',label:'Ubiquiti UDM-Pro-Max',matched:true};
+ if(/udm|dream machine/i.test(m))return {kind:'router',modelKey:'udm-pro-max',label:'Ubiquiti UDM-Pro-Max',matched:true};
  if(/mx204/i.test(m))return {kind:'router',modelKey:'mx204',label:'Juniper MX204',matched:true};
  if(/c8300|isr|asr/i.test(m))return {kind:'router',modelKey:'c8300-2n2s-4t2x',label:'Cisco Catalyst C8300',matched:true};
  if(/7280/i.test(m))return {kind:'switch',modelKey:'arista-7280sr3-48yc8',label:'Arista 7280SR3-48YC8',matched:true};
@@ -194,7 +195,8 @@ export function matchHardwareModel(d:Pick<DiscoveredDevice,'vendor'|'model'|'rol
  if(d.vendor==='juniper'&&d.role==='firewall')return {kind:'firewall',modelKey:'srx1500',label:'Juniper SRX1500',matched:true};
  if(d.vendor==='fortinet')return {kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F',matched:true};
  if(d.vendor==='paloalto')return {kind:'firewall',modelKey:'pa-3220',label:'Palo Alto PA-3220',matched:true};
- if(d.vendor==='ubiquiti')return {kind:'firewall',modelKey:'udm-pro-max',label:'Ubiquiti UDM-Pro-Max',matched:true};
+ if(d.vendor==='ubiquiti'&&(d.role==='switch'||d.role==='core-switch'))return {kind:'switch',modelKey:'usw-pro-24-poe',label:'Ubiquiti UniFi Switch Pro 24 PoE',matched:true};
+ if(d.vendor==='ubiquiti')return {kind:'router',modelKey:'udm-pro-max',label:'Ubiquiti UDM-Pro-Max',matched:true};
  if(d.vendor==='juniper'&&d.role==='router')return {kind:'router',modelKey:'mx204',label:'Juniper MX204',matched:true};
  if(d.role==='firewall')return {kind:'firewall',modelKey:'fpr-1140',label:'Cisco Firepower 1140',matched:true};
  if(d.vendor==='arista'&&d.role==='core-switch')return {kind:'switch',modelKey:'arista-7280sr3-48yc8',label:'Arista 7280SR3-48YC8',matched:true};
@@ -810,9 +812,10 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
  // a range scan: the router on top, the stand-in under it, everything else in rows below
  if(opts?.scan){
   const top=allDevs.filter(d=>!d.standIn&&tierOf(d.role)===0),mid=allDevs.filter(d=>d.standIn||tierOf(d.role)===1||d.role==='switch'&&!d.standIn),low=allDevs.filter(d=>!top.includes(d)&&!mid.includes(d)).sort((a,b)=>ipOrder(a.mgmtIp)-ipOrder(b.mgmtIp));
-  const cols=Math.max(3,Math.ceil(Math.sqrt(low.length*2.4))),wide=300,tall=230,mid0=Math.max(1200,Math.round(cols*wide/2)),row=(list:DiscoveredDevice[],y:number,w:number)=>list.forEach((d,i)=>pos.set(d.name,{x:Math.round(mid0+(i-(list.length-1)/2)*w),y}));
-  row(top,100,560);row(mid,340,760);
-  for(let i=0;i<low.length;i+=cols)row(low.slice(i,i+cols),600+Math.floor(i/cols)*tall,wide);
+  const wide=low.some(d=>!['workstation','ap'].includes(matchHardwareModel(d).kind))?600:300,cols=Math.max(3,Math.ceil(Math.sqrt(low.length*720/wide))),per=(n:number)=>Math.max(5,Math.ceil(Math.sqrt(n*0.85))); // rows wrap: fifty switches in one row run off the board
+  const mid0=Math.max(1200,Math.round(Math.max(cols*wide,Math.min(top.length,per(top.length))*560,Math.min(mid.length,per(mid.length))*760)/2));
+  const rows=(list:DiscoveredDevice[],y:number,w:number,n:number,tall:number)=>{for(let i=0;i<list.length;i+=n){const r=list.slice(i,i+n);r.forEach((d,k)=>pos.set(d.name,{x:Math.round(mid0+(k-(r.length-1)/2)*w),y:y+(i/n)*tall}));}return y+Math.max(1,Math.ceil(list.length/n))*tall;};
+  rows(low,rows(mid,rows(top,100,560,per(top.length),240),760,per(mid.length),260),wide,cols,230);
  }
  const scanMask=opts?.scan?cidrToMask(opts.scan.prefix):M24;
 
@@ -827,7 +830,8 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
  for(const d of allDevs){
   if(d.credsStripped)anyCredsStripped=true;
   if(d.droppedBlocks?.length)warnings.push(`${d.name}: skipped unsupported config block(s): ${d.droppedBlocks.join(', ')}.`);
-  const hw=matchHardwareModel(d);
+  let hw=matchHardwareModel(d);
+  if(hw.modelKey&&!isApplianceModel(hw.kind,hw.modelKey))hw={kind:'switch',modelKey:'c9300-48p',label:'Generic L2/L3 Switch (Catalyst 9300)',matched:false}; // one odd drawing must not keep the whole file from opening
   if(!hw.matched)warnings.push(`${d.name}: unrecognized model "${d.model??'unknown'}" — mapped to ${hw.label}.`);
   const xy=pos.get(d.name)??{x:240,y:240};
   const id=k.add(hw.kind,d.name,xy.x,xy.y,{
@@ -1028,7 +1032,8 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
 const ipOrder=(ip?:string)=>(ip??'').split('.').reduce((a,o)=>a*256+(Number(o)||0),0);
 const scanEntry=(d:DiscoveredDevice):ScanEntry=>({name:d.name,ip:d.mgmtIp??'',what:d.what??(d.role==='core-switch'?'Switch':d.role[0].toUpperCase()+d.role.slice(1)),ports:d.seen?.ports??[],...(d.seen?.id?{id:d.seen.id}:{}),...(d.maker?{maker:d.maker}:{}),...(d.why?{why:d.why}:{}),...(d.inferred?{mentioned:true}:d.what?{}:{read:true,...(drawnExactly(d)?{exact:true}:{})})});
 /** the drawing is the model the device says it is, not the nearest thing in the catalog */
-const drawnExactly=(d:DiscoveredDevice)=>{const m=(d.model??'').toLowerCase();return /udm.?pro.?max/.test(m)||(matchHardwareModel(d).label.match(/\d{3,4}/g)??[]).some(n=>m.includes(n));};
+const drawnExactly=(d:DiscoveredDevice)=>{const m=(d.model??'').toLowerCase(),label=matchHardwareModel(d).label.toLowerCase(),ports=/-(\d{1,2}[a-z]+)/.exec(m)?.[1];if(ports&&!label.includes(ports))return false; // a 24-port switch is not the 48-port one
+ return /udm.?pro.?max/.test(m)||(label.match(/\d{3,4}/g)??[]).some(n=>m.includes(n));};
 /** the range block of a scan file, or undefined when the file is an older collector snapshot */
 function readScanInfo(v:unknown):ScanInfo|undefined{
  const o=v as {range?:unknown;gateway?:unknown;triedSnmp?:unknown;by?:unknown}|null;if(!o||typeof o!=='object'||typeof o.range!=='string')return undefined;

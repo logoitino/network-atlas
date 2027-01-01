@@ -261,10 +261,29 @@ for extra in ([],["--allow-vpn"]):
   m.sys.argv=["x","--range","192.168.1.0/24","--confirm-authorized","--out",os.path.join(os.environ["HOME"],"o.json")]+extra
   try:m.main();print("RAN")
   except SystemExit as e:print(e)`);
- assert.match(o,/vEthernet \(External.*--allow-vpn/);assert.match(o,/RAN/);
+ assert.match(o,/vEthernet \(External\).*--allow-vpn/);assert.match(o,/RAN/);
 });
 
 test('v86: no pattern in the script has a doubled backslash (it would never match)',()=>{
  const bad=ATLAS_COLLECTOR_SCRIPT.split('\n').filter(l=>/r"[^"]*\\\\[bdsSw]/.test(l));assert.deepEqual(bad,[]);
  assert.deepEqual(JSON.parse(py(`print(json.dumps([m.infer_vendor("IOS XE Software"),m.infer_vendor("curious")]))`)),['cisco','generic']);
+});
+
+test('v86: every drawing a scan can pick opens as a board, and UniFi gear is drawn as what it is',()=>{
+ const models=['','SRX345','FortiGate-100F','PA-3220','Linux UDM-Pro-Max 4.19','UniFi Dream Machine','MX204','C8300','7280SR3','7050SX3','EX4400-48P','EX2300-48P','8325','6300M','6100','N9K-C93180YC-FX3','C9200L-24P','C9300-48P'],vendors=['cisco','arista','juniper','aruba','fortinet','paloalto','ubiquiti','generic'],roles=['switch','core-switch','router','firewall','ap','server','workstation'];
+ const devices=vendors.flatMap(v=>roles.flatMap(role=>models.map(model=>({vendor:v,role,model}))));
+ for(let i=0;i<devices.length;i+=200){const r=parseDiscoveryInput(SCAN(devices.slice(i,i+200).map((d,k)=>({...d,name:`d${i+k}`,mgmtIp:`192.168.1.${k+1}`,seen:{...IDLE,how:['snmp']},interfaces:[{name:'Gi1/0/1'}],neighbors:[]}))));assert.ok(r.ok,`${i}: ${r.error}`);if(!i)assert.deepEqual(overlaps(r.board,0),[]);}
+ const r=parseDiscoveryInput(SCAN([{vendor:'ubiquiti',role:'router',model:'Linux UDM-Pro 4.19',name:'UDM',mgmtIp:'192.168.1.1',seen:IDLE,interfaces:[{name:'eth0'}],neighbors:[]},{vendor:'ubiquiti',role:'switch',model:'UniFi USW-24',name:'USW',mgmtIp:'192.168.1.2',seen:IDLE,interfaces:[{name:'Gi1/0/1'}],neighbors:[{localPort:'Gi1/0/1',remoteDevice:'GW',remotePlatform:'UniFi Dream Machine',remotePort:'eth1',protocol:'lldp'}]}]));
+ assert.ok(r.ok,r.error);const k=(n:string)=>r.board.devices.find(d=>d.name===n)!;assert.equal(k('UDM').kind,'router');assert.equal(k('USW').modelKey,'usw-pro-24-poe');assert.equal(k('GW').kind,'router');
+ assert.equal(py(`print(m.infer_role("gw","Linux UDM-Pro 4.19"))`),'router');
+});
+test('v86: the parts list of a scanned network holds only what was read',()=>{
+ const sw=(model:string,ip:string,nb:unknown[]=[])=>({vendor:'cisco',role:'switch',model,name:'S'+ip,mgmtIp:`192.168.1.${ip}`,seen:IDLE,interfaces:[{name:'Gi1/0/1'}],neighbors:nb});
+ const rows=bom(parseDiscoveryInput(SCAN([sw('C9300-48P','2',[{localPort:'Gi1/0/1',remoteDevice:'FAR',remotePort:'Gi1/0/2',protocol:'lldp'}]),sw('C9300-24T','3'),dev('192.168.1.9','TV')])).board).rows;
+ assert.deepEqual([...new Set(rows.map(x=>x.category))],['Chassis']);assert.equal(rows.find(x=>/9300/.test(x.item+x.model))!.qty,1);assert.match(rows.find(x=>/not identified/.test(x.item))!.notes!,/S3/);assert.equal(rows.find(x=>/not contacted/.test(x.item))!.notes,'FAR');
+});
+
+test('v86: a thousand switches still fit on the board',()=>{
+ const r=parseDiscoveryInput(JSON.stringify({schema:'network-atlas-collector-v1',source:'range-scan',scan:{range:'10.0.0.0/22'},devices:Array.from({length:1022},(_,i)=>({vendor:'cisco',role:'switch',model:'C9300-48P',name:`S${i}`,mgmtIp:`10.0.${(i+1)>>8}.${(i+1)&255}`,seen:IDLE,interfaces:[{name:'Gi1/0/1'}],neighbors:[]}))}));
+ assert.ok(r.ok,r.error);assert.equal(r.board.liveOps!.deviceCount,1022);
 });

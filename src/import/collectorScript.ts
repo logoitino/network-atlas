@@ -150,7 +150,7 @@ def infer_role(name: str, descr: str) -> str:
     t = f"{name} {descr}".lower()
     if any(k in t for k in ("fw", "firewall", "srx", "fortigate", "pa-", "asa", "ftd", "adaptive security", "firepower", "meraki mx", "pfsense", "opnsense", "sonicwall", "watchguard")): return "firewall"
     if any(k in t for k in ("ap-", "meraki mr", "wifi", "wlan", "cw9166", "access point")): return "ap"
-    if any(k in t for k in ("c8300", "isr", "asr", "mx204", "router", "edge", "wan", "isp")): return "router"
+    if any(k in t for k in ("c8300", "isr", "asr", "mx204", "udm", "dream machine", "router", "edge", "wan", "isp")): return "router"
     return "switch"
 
 def short_host(raw: str) -> str:
@@ -774,7 +774,7 @@ def start_scan(args):
     nets = own_networks()
     gateway, dev = default_route()
     if not args.allow_vpn and (TUNNEL_RE.match(dev) or any(n["tunnel"] for n in nets if n["name"] == dev)):
-        sys.exit(f"Refused: this computer's traffic goes through '{clean(dev)}', which is a VPN or a virtual connection, so this may not be your own network. If a VPN is on, turn it off and run this again. If that connection really is your own network, add --allow-vpn.")
+        sys.exit(f"Refused: this computer's traffic goes through '{dev}', which is a VPN or a virtual connection, so this may not be your own network. If a VPN is on, turn it off and run this again. If that connection really is your own network, add --allow-vpn.")
     if args.allow_vpn:
         nets = [{**n, "tunnel": False} for n in nets]
     near = [n for n in nets if not n["tunnel"] and n["net"].num_addresses > 2 and any(n["net"].subnet_of(p) for p in PRIVATE)]
@@ -784,7 +784,7 @@ def start_scan(args):
         if not near:
             odd = ", ".join(n["name"] for n in nets if n["tunnel"])
             sys.exit("This computer is not on a private network. Connect to the network you want to scan and run this again."
-                     + (f" Only VPN or virtual connections were found ({clean(odd)}). If one of them really is your own network, add --allow-vpn." if odd else ""))
+                     + (f" Only VPN or virtual connections were found ({odd}). If one of them really is your own network, add --allow-vpn." if odd else ""))
         n = near[0]
         guess = n["net"] if n["net"].num_addresses <= MAX_HOSTS else ipaddress.ip_network(f"{n['ip']}/24", strict=False)
         if not sys.stdin.isatty():

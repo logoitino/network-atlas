@@ -69,7 +69,10 @@ function opticPart(d:Device,p:string,o:string):{model:string;item:string}{
 const withoutSeen=(b:Board)=>{const seen=seenOnly(b);return seen.size?{b:{...b,devices:b.devices.filter(d=>!seen.has(d.id)),cables:b.cables.filter(c=>!seen.has(c.a.device)&&!seen.has(c.b.device))},seen:b.devices.filter(d=>seen.has(d.id)&&!d.name.startsWith(STAND_IN))}:{b,seen:[]};};
 export function bom(b0:Board):Bom{
  const {b,seen}=withoutSeen(b0);
- const rows:BomRow[]=seen.length?[{category:'Chassis',item:'Seen in a network scan, hardware not identified',model:'—',qty:seen.length,notes:seen.slice(0,40).map(d=>d.name).join(', ')}]:[],add=(r:BomRow)=>{const p=r.key?price(b,r.key)??price(b,r.model):price(b,r.model);rows.push({...r,...(p!==undefined?{unitPrice:p,total:Math.round(p*r.qty*100)/100}:{})});};
+ const scan=b0.liveOps?.scan?.devices??[],named=new Set(scan.filter(d=>d.mentioned).map(d=>d.name)),scanned=new Set(scan.map(d=>d.name));
+ const inside=b.devices.filter(d=>!scanned.has(d.name)).sort(byName); // a scan does not read modules, power supplies or optics
+ const line=(item:string,l:Device[]):BomRow[]=>l.length?[{category:'Chassis',item,model:'—',qty:l.length,notes:l.slice(0,40).map(d=>d.name).join(', ')}]:[];
+ const rows:BomRow[]=[...line('Seen in a network scan, hardware not identified',seen.filter(d=>!named.has(d.name))),...line('Named by another device in a network scan, not contacted',seen.filter(d=>named.has(d.name)))],add=(r:BomRow)=>{const p=r.key?price(b,r.key)??price(b,r.model):price(b,r.model);rows.push({...r,...(p!==undefined?{unitPrice:p,total:Math.round(p*r.qty*100)/100}:{})});};
  const tally=<T,>(m:Map<string,T&{qty:number;names:string[]}>,k:string,init:T,name:string)=>{const e=m.get(k)??(m.set(k,{...init,qty:0,names:[]}),m.get(k)!);e.qty++;e.names.push(name);};
  const names=(list:string[])=>list.length<=6?list.join(', '):`${list.slice(0,4).join(', ')} … (+${list.length-4})`;
  // chassis (everything except rack power) grouped by role + exact model
@@ -82,17 +85,17 @@ export function bom(b0:Board):Bom{
  }
  // installed expansion modules (anatomy module bays; empty NIM/SM bays are not hardware)
  const mods=new Map<string,{model:string;item:string;qty:number;names:string[]}>();
- for(const d of [...b.devices].sort(byName))for(const s of moduleSlots(d)){if(!moduleInstalled(d,s.slot))continue;const raw=d.hw?.modules?.find(x=>x.slot===s.slot)?.model??s.model;if(/\(empty\)/i.test(raw))continue;
+ for(const d of inside)for(const s of moduleSlots(d)){if(!moduleInstalled(d,s.slot))continue;const raw=d.hw?.modules?.find(x=>x.slot===s.slot)?.model??s.model;if(/\(empty\)/i.test(raw))continue;
   const m=raw.match(/^(\S+)\s*\((.*)\)\s*$/),model=m?m[1]:raw,item=m?`${m[2]} module for ${skuOf(d)}`:`Module for ${skuOf(d)}`;tally(mods,model+'|'+item,{model,item},`${d.name} ${s.slot}`);}
  for(const [,e] of [...mods].sort())add({category:'Modules',item:e.item,model:e.model,qty:e.qty,key:e.model,notes:names(e.names)});
  // installed power supplies (busbar-fed sleds and PoE devices have none)
  const psus=new Map<string,{model:string;item:string;qty:number;names:string[]}>();
- for(const d of [...b.devices].sort(byName)){if(!hasDualPsu(d.kind))continue;const bays=powerProfile(d).psuCount;for(const bay of psuBays(d)){if(!bay.installed||(bays>0&&bay.slot>bays))continue;const model=bay.model??`${bay.ratingW} W AC PSU`;tally(psus,model+'|'+skuOf(d),{model,item:`${bay.ratingW} W power supply for ${skuOf(d)}`},`${d.name} PSU${bay.slot}`);}}
+ for(const d of inside){if(!hasDualPsu(d.kind))continue;const bays=powerProfile(d).psuCount;for(const bay of psuBays(d)){if(!bay.installed||(bays>0&&bay.slot>bays))continue;const model=bay.model??`${bay.ratingW} W AC PSU`;tally(psus,model+'|'+skuOf(d),{model,item:`${bay.ratingW} W power supply for ${skuOf(d)}`},`${d.name} PSU${bay.slot}`);}}
  for(const [,e] of [...psus].sort())add({category:'Power supplies',item:e.item,model:e.model,qty:e.qty,key:e.model,notes:`${names(e.names)}${/^\d+ W AC PSU$/.test(e.model)?' · vendor part number not in lab data':''}`});
  // optics seated in cages (both ends counted); DAC/AOC plugs are part of their cable assemblies
  const optics=new Map<string,{model:string;item:string;qty:number;names:string[]}>();let dacEnds=0;
  const cabled=new Set(b.cables.flatMap(c=>[c.a.device+'|'+c.a.port,c.b.device+'|'+c.b.port]));
- for(const d of [...b.devices].sort(byName)){if(d.kind==='patch')continue;
+ for(const d of inside){if(d.kind==='patch')continue;
   for(const p of ports(d)){
    const explicit=d.optics?.[p],conn=physicalPortForSlot(d,p)?.connector;
    // a cabled transceiver cage holds its (default or seated) module; an uncabled cage counts only if a module was seated
