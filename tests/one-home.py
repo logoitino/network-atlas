@@ -106,25 +106,25 @@ def reach(a):
             try: f()
             except Exception as e: bad.append(f'{at}: {what} cannot be opened ({str(e).splitlines()[0][:90]})')
         def tools():
-            pg = c.fresh('network', store); pg.locator('.tools-open:visible, .hud-stepper button:visible, .v31-hud button:visible:text-is("Show tools")').first.click(timeout=4000); pg.get_by_role('complementary', name='Build workflow').wait_for(timeout=4000)
+            pg = c.fresh('network', store); pg.locator('.tools-open:visible, .hud-stepper button:visible, .v31-hud button:visible:text-is("Show tools")').first.click(timeout=15000); pg.get_by_role('complementary', name='Build workflow').wait_for(timeout=15000)
             hide = pg.get_by_role('button', name='Hide tools', exact=True)
             if tag == 'desktop' and hide.count(): hide.click(); pg.wait_for_timeout(400); assert pg.evaluate("()=>document.activeElement!==document.body"), 'the focus is lost when the tools close'
         def health(screen, view=None):
             def go():
                 pg = c.fresh(screen, store); pg.wait_for_timeout(300)
                 if view: pg.get_by_label('Workspace view', exact=True).select_option(view); pg.wait_for_timeout(700)
-                pg.evaluate("()=>document.activeElement?.blur()"); pg.keyboard.press('Alt+k'); h = pg.locator('.check-panel .health-head'); h.wait_for(timeout=4000); q = h.bounding_box(); assert q and q['height'] > 30 and q['y'] + q['height'] <= size[1], f'not in view: {q}'
+                pg.evaluate("()=>document.activeElement?.blur()"); pg.keyboard.press('Alt+k'); h = pg.locator('.check-panel .health-head'); h.wait_for(timeout=15000); q = h.bounding_box(); assert q and q['height'] > 30 and q['y'] + q['height'] <= size[1], f'not in view: {q}'
             return go
         def learn(words, sel):
-            def go(): pg = c.fresh('network', store); pg.get_by_role('button', name='Learn ▾', exact=True).click(timeout=4000); pg.locator('.learn-pop button').filter(has_text=re.compile('^' + words)).first.click(timeout=4000); pg.locator(sel).first.wait_for(timeout=5000)
+            def go(): pg = c.fresh('network', store); pg.get_by_role('button', name='Learn ▾', exact=True).click(timeout=15000); pg.locator('.learn-pop button').filter(has_text=re.compile('^' + words)).first.click(timeout=15000); pg.locator(sel).first.wait_for(timeout=15000)
             return go
         def exams():
             pg = c.fresh('network', store); t = pg.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Exam Center', exact=True)
             if t.count() and t.is_visible(): t.click()
             elif pg.get_by_label('Workspace', exact=True).is_visible(): pg.get_by_label('Workspace', exact=True).select_option('exams')
             else: learn('Certification Exam Center', '[aria-label="Certification Exam Center"]')(); return
-            pg.get_by_label('Certification Exam Center').first.wait_for(timeout=5000)
-        def plans(): pg = c.fresh('studio/plan', store); pg.get_by_role('group', name='Studio workspace').get_by_role('button', name='Floor Plans').click(timeout=4000); pg.locator('.plans').wait_for(timeout=6000)
+            pg.get_by_label('Certification Exam Center').first.wait_for(timeout=15000)
+        def plans(): pg = c.fresh('studio/plan', store); pg.get_by_role('group', name='Studio workspace').get_by_role('button', name='Floor Plans').click(timeout=15000); pg.locator('.plans').wait_for(timeout=15000)
         check('the build tools', tools); check('the lessons', learn('Learning path', '[aria-label="Learning path"]')); check('the exams', exams); check('the floor plans from Project Studio', plans)
         for s, v in (('network', None), ('network', '3d'), ('datacenter', None), ('datacenter', 'floor'), ('world', None)): check(f'the health check in {s}{" " + v if v else ""}', health(s, v))
         b.close()

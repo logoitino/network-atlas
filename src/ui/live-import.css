@@ -23,6 +23,7 @@ main.builder .lo-tab[aria-selected="true"]{background:#fff;border-color:#d4e0e6;
 .lo-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;align-items:start}
 .lo-pane{display:flex;flex-direction:column;gap:8px}
 .lo-textarea{width:100%;min-height:245px;padding:10px 12px;border:1px solid #c3d2d9;border-radius:10px;background:#f9fcfd;color:#14232b;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.45;resize:vertical;box-sizing:border-box}
+.lo-textarea::placeholder{color:#5b6b73;opacity:1}
 .lo-textarea:focus{outline:2px solid #0d5e94;outline-offset:1px}
 
 .lo-drop-acts{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
@@ -30,7 +31,7 @@ main.builder .lo-btn{min-height:30px;padding:4px 11px;border-radius:8px;border:1
 main.builder .lo-btn:hover{background:#e4edf1;color:#0e1d24;border-color:#98acb6}
 main.builder .lo-btn.primary{background:#0b6b4c;border-color:#0b6b4c;color:#fff}
 main.builder .lo-btn.primary:hover{background:#08553c;border-color:#08553c;color:#fff}
-main.builder .lo-btn:disabled{opacity:.5;cursor:not-allowed}
+main.builder .lo-btn:disabled{opacity:.72;cursor:not-allowed}
 
 .lo-preview{border:1px solid #d4e0e6;border-radius:11px;background:#f8fbfc;padding:11px 12px;display:flex;flex-direction:column;gap:9px;min-height:245px}
 .lo-preview h3{margin:0;font-size:13.5px;font-weight:700;color:#14232b}
