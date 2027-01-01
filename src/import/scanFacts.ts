@@ -72,11 +72,11 @@ export const mapName=(raw:string)=>/^\d{1,3}(\.\d{1,3}){3}$/.test(raw.trim())?ra
 
 /** is this address inside "192.168.1.0/24"? An unreadable range holds everything */
 function inRange(ip:string,range:string):boolean{const m=/^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/.exec(range),n=(s:string)=>s.split('.').reduce((a,o)=>a*256+Number(o),0);if(!m)return true;const size=2**(32-Number(m[5]));return Math.floor(n(ip)/size)===Math.floor(n(range.split('/')[0])/size);}
-export type ScanChanges={added:ScanEntry[];missing:ScanEntry[];moved:{now:ScanEntry;was:string}[];opened:{now:ScanEntry;ports:number[]}[];same:number;/** the two scans cover different ranges: only addresses in both count */partly:boolean;/** run from two computers: matched by address and name */otherComputer:boolean};
+export type ScanChanges={added:ScanEntry[];missing:ScanEntry[];moved:{now:ScanEntry;was:string}[];opened:{now:ScanEntry;ports:number[]}[];same:number;/** the two scans cover different ranges: only addresses in both count */partly:boolean;/** run from two computers: matched by address and name */otherComputer:boolean;/** no address is in both scans: there is nothing to compare */apart:boolean};
 /** What changed between two scans of one network. A device is the same one when its code matches; without a code, when name and address do. */
 export function compareScans(prev:ScanMemory,next:ScanMemory):ScanChanges{
  const otherComputer=Boolean(prev.by&&next.by&&prev.by!==next.by),bare=(l:ScanEntry[])=>otherComputer?l.map(({id:_,...e})=>e as ScanEntry):l;
- const left=bare(prev.devices),out:ScanChanges={added:[],missing:[],moved:[],opened:[],same:0,partly:prev.range!==next.range,otherComputer};
+ const left=bare(prev.devices),out:ScanChanges={added:[],missing:[],moved:[],opened:[],same:0,partly:prev.range!==next.range,otherComputer,apart:![...next.devices,{ip:next.range.split('/')[0]}].some(d=>inRange(d.ip,prev.range))&&!inRange(prev.range.split('/')[0],next.range)};
  const take=(f:(p:ScanEntry)=>boolean)=>{const i=left.findIndex(f);return i<0?undefined:left.splice(i,1)[0];};
  const pairs=bare(next.devices).map(n=>({n,p:n.id?take(p=>p.id===n.id):undefined}));
  for(const x of pairs)x.p??=take(p=>(!p.id||!x.n.id)&&p.ip===x.n.ip&&p.name===x.n.name)??take(p=>(!p.id||!x.n.id)&&p.ip===x.n.ip);
@@ -86,6 +86,7 @@ export function compareScans(prev:ScanMemory,next:ScanMemory):ScanChanges{
 }
 /** the changes in one line, or that nothing changed */
 export function changesLine(c:ScanChanges):string{
+ if(c.apart)return 'These are two different networks, with no addresses in common';
  const parts=[c.added.length&&`${c.added.length} new`,c.missing.length&&`${c.missing.length} missing`,c.moved.length&&`${c.moved.length} at a new address`,c.opened.length&&`${c.opened.length} offering something new`].filter(Boolean);
  return parts.length?parts.join(', '):'Nothing changed';
 }

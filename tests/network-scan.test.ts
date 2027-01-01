@@ -13,7 +13,8 @@ import {carrier,parseBoard} from '../src/board.ts';
 import {overlaps} from '../src/planner/layout.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
 import {runHostCommand} from '../src/hostShell.ts';
-import {bom,cablingSchedule} from '../src/export/data.ts';
+import {bom,cablingSchedule,deviceConfigs} from '../src/export/data.ts';
+import {designReport} from '../src/export/index.ts';
 
 const inTmp=(f:(dir:string,script:string)=>void)=>{const dir=mkdtempSync(join(tmpdir(),'atlas-scan-'));try{const s=join(dir,'atlas-collector.py');writeFileSync(s,ATLAS_COLLECTOR_SCRIPT);f(dir,s);}finally{rmSync(dir,{recursive:true,force:true});}};
 /** run Python with the script loaded as module `m` */
@@ -187,4 +188,53 @@ test('v86: guesses the first review got wrong, and a parts list without invented
  assert.equal(what({services:['_airplay._tcp'],says:{manufacturer:'Samsung'}}),'TV or streaming box');assert.equal(what({services:['_ipp._tcp','_smb._tcp'],says:{model:'MacBookPro18,3'}}),'Mac');assert.equal(what({services:['_ipp._tcp'],upnp:{maker:'Synology'}}),'Network storage');
  const b=parseDiscoveryInput(SCAN([dev('192.168.1.1','Router',{gateway:true}),dev('192.168.1.5','TV')])).board,rows=bom(b).rows;
  assert.equal(rows.find(x=>/not identified/.test(x.item))!.qty,2);assert.doesNotMatch(JSON.stringify(rows),/Archer|C9300|Precision|cat6/i);assert.deepEqual(cablingSchedule(b),[]);
+});
+
+/* the second review: the same promises with SNMP on. A made-up snmpwalk answers, so the whole path runs */
+const snmpScan=(names:boolean)=>{let out='';inTmp(dir=>{const w=join(dir,'snmpwalk');writeFileSync(w,`#!/usr/bin/env python3
+import sys
+host,oid=sys.argv[-2],sys.argv[-1]
+D={'10.0.0.2':('SW-ABCDEF.corp.lan','Cisco IOS Software [Everest], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 16.9',[('CORP-PC','3C 52 82 AB CD EF ','10.0.0.9')]),
+'10.0.0.40':('NPI-LOBBY','HP ETHERNET MULTI-ENVIRONMENT,ROM none,JETDIRECT,JD153',[('SW-CORE','3c52.82ab.cdef','10.0.0.2')]),
+'10.0.0.41':('SEP-DESK','Cisco IP Phone 7960',[('SW-CORE','Port 1','10.0.0.2')]),
+'10.0.0.50':('J97','Hewlett-Packard J9729A Switch 2920-48G-PoE+',[]),
+'10.0.0.60':('payroll-box','Linux payroll-box 6.1.0 x86_64',[])}.get(host)
+if not D:sys.exit(1)
+T='.1.0.8802.1.1.2.1.4.1.1.%d.10.%d.1 "%s"'
+if oid.endswith('1.5.0'):print('.'+oid+' "'+D[0]+'"')
+elif oid.endswith('1.1.0'):print('.'+oid+' "'+D[1]+'"')
+elif oid.endswith('2.2.1.2'):print('.1.3.6.1.2.1.2.2.1.2.1 "Gi1/0/1"');print('.1.3.6.1.2.1.2.2.1.2.2 "to payroll 3c:52:82:ab:cd:ef"')
+elif oid.endswith('4.1.1.9'):[print(T%(9,i+1,n[0])) for i,n in enumerate(D[2])]
+elif oid.endswith('4.1.1.7'):[print(T%(7,i+1,n[1])) for i,n in enumerate(D[2])]
+elif oid.endswith('4.2.1.3'):[print('.1.0.8802.1.1.2.1.4.2.1.3.10.%d.1.1.4.%s 2'%(i+1,n[2])) for i,n in enumerate(D[2])]
+`);chmodSync(w,0o755);
+ out=py(`import ipaddress,io,contextlib
+up={"10.0.0.2":[22],"10.0.0.9":[],"10.0.0.40":[631],"10.0.0.50":[22],"10.0.0.60":[22]}
+m.ping=lambda ip:ip in up
+m.arp_table=lambda:{"10.0.0.2":"3C5282ABCDEF"}
+m.open_ports=lambda ip:up.get(ip,[])
+m.listen_mdns=lambda *a:{};m.listen_upnp=lambda *a:{};m.reverse_names=lambda ips:{}
+with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):r=m.scan_range(ipaddress.ip_network("10.0.0.0/24"),{"ip":"10.0.0.99"},"","ro",${names?'True':'False'})
+print(json.dumps(r))`,{PATH:`${dir}:${process.env.PATH}`});});return out;};
+test('v86: with SNMP on, no hardware address reaches the file in any field or any way of writing it',()=>{
+ const raw=snmpScan(true);assert.doesNotMatch(raw.replace(/"id": "\w+"/g,''),/3c[ :.-]?52[ :.-]?82[ :.-]?ab|ABCDEF|ab[ :.-]?cd[ :.-]?ef/i);assert.match(raw,/"oui": "3C5282"/);
+ const o=JSON.parse(py(`print(json.dumps([m.clean(x) for x in ["3c 52 82 ab cd ef","3c52.82ab.cdef","TV 3C-52-82-AB-CD-EF","192.168.110.100","GigabitEthernet1/0/12"]]))`));assert.deepEqual(o,['','','TV','192.168.110.100','GigabitEthernet1/0/12']);
+});
+test('v86: a printer or phone with a neighbor is not a switch; a switch is, and its link is kept',()=>{
+ const r=parseDiscoveryInput(snmpScan(true));assert.ok(r.ok,r.error);const e=(ip:string)=>r.board.liveOps!.scan!.devices.find(d=>d.ip===ip)!;
+ assert.equal(e('10.0.0.40').what,'Printer');assert.equal(e('10.0.0.40').read,undefined);assert.equal(e('10.0.0.60').read,undefined);
+ assert.equal(e('10.0.0.2').what,'Switch');assert.equal(e('10.0.0.2').read,true);assert.equal(r.devices.find(d=>d.mgmtIp==='10.0.0.50')!.vendor,'aruba','Hewlett-Packard switches keep their maker');assert.equal(r.board.liveOps!.linkCount,1);
+ assert.equal(py(`g=lambda s:bool(m.NETWORK_GEAR_RE.search(s) and not m.NOT_GEAR_RE.search(s))
+print(g("Cisco IP Phone 7960 switch"),g("Cisco IOS Software"),g("curious biosphere"))`),'False True False');
+});
+test('v86: --no-names leaves no name in descriptions, port labels or interfaces either',()=>{
+ const raw=snmpScan(false);assert.doesNotMatch(raw,/payroll|CORP|LOBBY|DESK|SW-/i);assert.ok(parseDiscoveryInput(raw).ok);
+});
+test('v86: unrelated networks are not "unchanged", big maps stay one network, and exports invent no settings',()=>{
+ const m=(range:string,ip:string)=>({range,devices:[{ip,name:'a',what:'x',ports:[]}]});const c=compareScans(m('192.168.1.0/24','192.168.1.5'),m('10.0.0.0/24','10.0.0.5'));assert.equal(c.apart,true);assert.match(changesLine(c),/two different networks/);
+ assert.equal(compareScans(m('192.168.0.0/23','192.168.1.5'),m('192.168.1.0/24','192.168.1.5')).apart,false);assert.equal(compareScans(m('192.168.1.0/24','192.168.1.5'),m('192.168.0.0/23','192.168.0.5')).apart,false);
+ const b=parseDiscoveryInput(JSON.stringify({schema:'network-atlas-collector-v1',source:'range-scan',scan:{range:'192.168.0.0/22',gateway:'192.168.0.1'},devices:Array.from({length:1022},(_,i)=>dev(`192.168.${(i+1)>>8}.${(i+1)&255}`,'iPhone'))})).board;
+ const near=new Map<string,string[]>();for(const x of b.cables)for(const [p,q] of [[x.a.device,x.b.device],[x.b.device,x.a.device]])near.set(p,[...(near.get(p)??[]),q]);
+ const seen=new Set([b.devices[0].id]),todo=[b.devices[0].id];while(todo.length)for(const n of near.get(todo.pop()!)??[])if(!seen.has(n)){seen.add(n);todo.push(n);}assert.equal(seen.size,b.devices.length);
+ const small=parseDiscoveryInput(SCAN([dev('192.168.1.1','Router',{gateway:true}),dev('192.168.1.5','Printer',{ports:[631]})])).board,cfg=deviceConfigs(small);assert.equal(cfg.length,2);for(const f of cfg)assert.match(f.text,/not read, so there is no configuration/);assert.doesNotMatch(designReport(small,{diagnosis:false}),/OptiPlex|Archer/);
 });

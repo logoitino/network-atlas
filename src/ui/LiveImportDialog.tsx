@@ -163,7 +163,7 @@ export function LiveImportDialog({initialTab='cli',initialSiteName,previous,onAp
            {changes.moved.slice(0,12).map(d=><li key={'v'+d.now.name}><span className="lo-badge">moved</span> {d.now.name} <small>{d.was} → {d.now.ip}</small></li>)}
            {changes.opened.slice(0,12).map(d=><li key={'o'+d.now.name}><span className="lo-badge">now offers</span> {d.now.name} <small>{portWords(d.ports)}</small></li>)}
           </ul>
-          {changes.partly&&<small>The two scans cover different ranges, so only addresses in both are compared.</small>}{changes.otherComputer&&<small>The earlier scan ran on another computer, so devices are matched by name and address.</small>}</>:<span>No earlier scan to compare with.</span>}
+          {changes.partly&&!changes.apart&&<small>The two scans cover different ranges, so only addresses in both are compared.</small>}{changes.otherComputer&&<small>The earlier scan ran on another computer, so devices are matched by name and address.</small>}</>:<span>No earlier scan to compare with.</span>}
          <input ref={earlierRef} type="file" accept=".json" hidden onChange={e=>{void loadEarlier(e.target.files?.[0]);e.target.value='';}}/>
          <button type="button" className="lo-btn" onClick={()=>earlierRef.current?.click()}>Compare with an earlier scan file…</button>
          {earlierErr&&<span className="lo-err" role="alert">{earlierErr}</span>}
@@ -217,7 +217,7 @@ export function LiveImportDialog({initialTab='cli',initialSiteName,previous,onAp
      <button type="button" className="lo-btn" onClick={onClose}>Cancel</button>
      {tab!=='collector'&&<button type="button" className="lo-btn primary" disabled={!result?.ok} onClick={()=>{
       if(!result?.ok)return;
-      onApply(result.board,`Live Ops mapped "${result.board.liveOps?.siteName}": ${result.board.liveOps?.deviceCount??0} devices, ${result.board.liveOps?.linkCount??0} links seen.${changes?` ${changesLine(changes)} since the last scan.`:''}`);
+      onApply(result.board,`Live Ops mapped "${result.board.liveOps?.siteName}": ${result.board.liveOps?.deviceCount??0} devices, ${result.board.liveOps?.linkCount??0} links seen.${changes&&!changes.apart?` ${changesLine(changes)} since the last scan.`:''}`);
      }}>Map discovered network in Live Ops →</button>}
     </div>
    </footer>

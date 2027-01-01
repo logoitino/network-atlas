@@ -123,7 +123,11 @@ def snmp_walk(host: str, community: str, oid: str, timeout: int = 3) -> list[tup
             rows.append((parts[0], parts[1].strip().strip('"')))
     return rows
 
-NETWORK_MAKER_RE = re.compile(r"cisco|\bios\b|nx-os|arista|\beos\b|juniper|junos|aruba|aos-cx|procurve|forti|palo alto|pan-os|ubiquiti|unifi|edgeos|edgeswitch|mikrotik|routeros|netgear|tp-link|meraki|extreme|brocade|ruckus|dell.{0,20}(?:switch|networking)", re.I)
+NETWORK_MAKER_RE = re.compile(r"cisco|\bios\b|nx-os|arista|\beos\b|juniper|junos|aruba|aos-cx|procurve|hewlett|forti|palo alto|pan-os|ubiquiti|unifi|edgeos|edgeswitch|mikrotik|routeros|netgear|tp-link|meraki|extreme|brocade|ruckus|dell.{0,20}(?:switch|networking)", re.I)
+
+# what a device calls itself has to say it is network gear. A maker's name is not enough: Cisco makes phones, HP makes printers
+NETWORK_GEAR_RE = re.compile(r"switch|router|firewall|gateway|access point|wireless (?:lan )?controller|catalyst|nexus|\bios\b|ios[- ]x[er]|nx-os|\beos\b|junos|aos-cx|arubaos|procurve|fortigate|fortios|pan-os|edgeos|edgeswitch|unifi|ubnt|\busw|\buap|routeros|\bJ9\d{3}A", re.I)
+NOT_GEAR_RE = re.compile(r"phone|print|laserjet|jetdirect|officejet|camera|\bups\b|multi-environment", re.I)
 
 def infer_vendor(descr: str) -> str:
     d = descr.lower()
@@ -170,14 +174,14 @@ def collect_snmp(seeds: list[str], community: str, inside=None, follow: bool = F
             print(f"[warn] no SNMP response from {host}", file=sys.stderr)
             continue
         sys_name = clean(short_host(names[0][1] if names else host)) or host
-        sys_descr = clean(descrs[0][1])[:80] if descrs else ""
+        sys_descr = clean(descrs[0][1], limit=300) if descrs else ""
         if_map = {oid.split(".")[-1]: val for oid, val in snmp_walk(host, community, OID_IF_DESCR)}
         loc_ports = {oid.split(".")[-1]: val for oid, val in snmp_walk(host, community, OID_LLDP_LOC_PORT)}
         ips = {tuple(oid.rsplit(".", 4)[-4:]): val for oid, val in snmp_walk(host, community, OID_IP_ADDR)}
         masks = {tuple(oid.rsplit(".", 4)[-4:]): val for oid, val in snmp_walk(host, community, OID_IP_MASK)}
         ifaces = []
         for idx, name in list(if_map.items())[:48]:
-            ifaces.append({"name": name, "status": "up"})
+            ifaces.append({"name": clean(name) or f"Port{idx}", "status": "up"})
         for k, ip in ips.items():
             if ip.startswith("127."): continue
             ifaces.append({"name": f"IP-{ip}", "ip": ip, "mask": masks.get(k, "255.255.255.0"), "status": "up"})
@@ -196,9 +200,9 @@ def collect_snmp(seeds: list[str], community: str, inside=None, follow: bool = F
             tail = tuple(oid.rsplit(".", 3)[-3:])
             loc_idx = tail[1] if len(tail) >= 2 else ""
             neighbors.append({
-                "localPort": loc_ports.get(loc_idx, if_map.get(loc_idx, f"Port{loc_idx}")),
+                "localPort": clean(loc_ports.get(loc_idx, if_map.get(loc_idx, ""))) or f"Port{loc_idx}",
                 "remoteDevice": clean(short_host(rem_sys)) or "unnamed",
-                "remotePort": lldp_prt.get(tail, "Eth1"),
+                "remotePort": clean(lldp_prt.get(tail, "Eth1")) or "Port",
                 **({"remoteIp": lldp_ip[tail]} if tail in lldp_ip else {}),
                 "protocol": "lldp",
             })
@@ -209,10 +213,10 @@ def collect_snmp(seeds: list[str], community: str, inside=None, follow: bool = F
             tail = tuple(oid.rsplit(".", 2)[-2:])
             loc_idx = tail[0] if tail else ""
             neighbors.append({
-                "localPort": if_map.get(loc_idx, f"Port{loc_idx}"),
+                "localPort": clean(if_map.get(loc_idx, "")) or f"Port{loc_idx}",
                 "remoteDevice": clean(short_host(rem_dev)) or "unnamed",
-                "remotePort": cdp_prt.get(tail, "Eth1"),
-                "remotePlatform": cdp_plt.get(tail, ""),
+                "remotePort": clean(cdp_prt.get(tail, "Eth1")) or "Port",
+                "remotePlatform": clean(cdp_plt.get(tail, "")),
                 **({"remoteIp": cdp_ip[tail]} if tail in cdp_ip else {}),
                 "protocol": "cdp",
             })
@@ -245,7 +249,7 @@ def collect_ssh(seeds: list[str], user: str, vendor: str) -> dict:
         res = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"{user}@{host}"], input=script, capture_output=True, text=True)
         if res.returncode != 0 or not res.stdout.strip():
             err = (res.stderr or "empty output").strip().splitlines()[0] if (res.stderr or "").strip() else "no output"
-            print(f"[error] SSH failed on {host} (rc={res.returncode}): {err}", file=sys.stderr)
+            print(f"[error] SSH failed on {host} (rc={res.returncode}): {clean(err)}", file=sys.stderr)
             continue
         chunks.append(f"# --- DEVICE: {host} ({vendor}) ---\n{strip_secrets(res.stdout)}")
     if not chunks:
@@ -275,16 +279,23 @@ MDNS_TYPES = ["_services._dns-sd._udp", "_airplay._tcp", "_raop._tcp", "_googlec
 TXT_KEEP = {"md", "model", "ty", "am", "fn", "usb_mfg", "usb_mdl", "manufacturer"}
 
 
-def clean(text, mac=""):
-    """a device's own words, safe to print and to keep: no control characters, no hardware address (some printers and speakers
-    put theirs in their name), 60 characters at most"""
+# a port's own name, as equipment writes it ("Gi1/0/1", "xe-0/0/3"), not a label a person typed
+PORT_NAME_RE = re.compile(r"(?:[a-z]*gig[a-z]*|(?:fast)?ethernet|gi|te|fa|et|eth|en|hu|fo|tw|twe|[gxe][et]-|port|port-channel|po|nic|vlan|ip-|lan|wan|loopback|lo|mgmt) ?\d[\d/:.]{0,14}|\d[\d/:.]{0,14}", re.I)
+KNOWN_MACS = set()   # the hardware addresses of this scan, so their second half can be taken out of names too
+
+
+def clean(text, mac="", limit=60):
+    """a device's own words, safe to print and to keep: no control characters, no hardware address (some printers, phones and
+    speakers put theirs in their name or port), and not too long"""
     text = "".join(c if unicodedata.category(c)[0] != "C" else " " for c in str(text)[:400])
-    text = re.sub(r"(?:[0-9A-Fa-f]{2}[:-]?){5}[0-9A-Fa-f]{2}", "", text)
+    text = re.sub(r"(?:[0-9A-Fa-f]{2}[ :.-]?){5}[0-9A-Fa-f]{2}", "", text)
     text = re.sub(r"\b(?:s/?n|serial(?:\s*(?:no|number|#))?)\b[\s.:#=]*[A-Za-z0-9-]{4,}", "", text, flags=re.I)
-    if mac:
-        h = mac[6:]
-        text = re.sub("[:-]?".join((h[:2], h[2:4], h[4:])), "", text, flags=re.I)
-    return re.sub(r"\s+", " ", text).strip(" -_.,@()[]")[:60]
+    squeezed = re.sub(r"[ :.-]", "", text).upper()
+    for m in KNOWN_MACS | ({mac} if mac else set()):
+        h = m[6:]
+        if h in squeezed:
+            text = re.sub("[ :.-]?".join((h[:2], h[2:4], h[4:])), "", text, flags=re.I)
+    return re.sub(r"\s+", " ", text).strip(" -_.,@()[]")[:limit]
 
 
 def run(cmd, timeout=15):
@@ -653,6 +664,7 @@ def scan_range(net, own, gateway, community="", names=True):
         up = {ip for ip, ok in zip(hosts, ex.map(ping, hosts)) if ok}
     macs = {ip: m for ip, m in arp_table().items() if ip in set(hosts)}
     shared = Counter(macs.values())
+    KNOWN_MACS.update(macs.values())
     for t in ears:
         t.join(12)
     heard, upnp = dict(heard), dict(upnp)
@@ -706,7 +718,14 @@ def scan_range(net, own, gateway, community="", names=True):
         by_ip = {d["mgmtIp"]: d for d in devices}
         for f in full["devices"]:
             old = by_ip.get(f["mgmtIp"])
-            if old and not f["neighbors"] and not NETWORK_MAKER_RE.search(f["model"]):   # a printer that allows SNMP is still a printer
+            if not names:   # "Linux my-server 6.1 ...": a description can hold the name
+                f["model"] = re.sub(r"^(Linux|Darwin|FreeBSD|SunOS|Windows) \S+", r"\1", f["model"])
+                if len(f["name"]) > 2 and f["name"] != f["mgmtIp"]:
+                    f["model"] = re.sub(re.escape(f["name"]), "", f["model"], flags=re.I).strip()
+            if not (NETWORK_GEAR_RE.search(f["model"]) and not NOT_GEAR_RE.search(f["model"])):   # a printer that allows SNMP is still a printer
+                if not old:
+                    old = {"name": f["name"], "mgmtIp": f["mgmtIp"], "seen": {"how": ["snmp"], "ports": [], "services": []}}
+                    devices.append(old)
                 old["seen"].setdefault("says", {})["snmp"] = f["model"][:60]
             elif old:
                 f["seen"] = old["seen"]
@@ -720,6 +739,12 @@ def scan_range(net, own, gateway, community="", names=True):
             for d in devices:
                 for n in d.get("neighbors", []):
                     n["remoteDevice"] = label.setdefault(n["remoteDevice"], n.get("remoteIp") or f"neighbor-{len(label) + 1}")
+                    for k in ("localPort", "remotePort"):   # people put names in port labels too
+                        if not PORT_NAME_RE.fullmatch(n[k]):
+                            n[k] = "Port"
+                for i, p in enumerate(d.get("interfaces", [])):
+                    if not PORT_NAME_RE.fullmatch(p["name"]):
+                        p["name"] = f"Port{i + 1}"
                 d["name"] = d["mgmtIp"]
     return {"schema": SCHEMA, "collectedAt": datetime.now(timezone.utc).isoformat(), "source": "range-scan",
             "scan": {"range": str(net), "gateway": gateway if gateway and ipaddress.ip_address(gateway) in net else "", "seconds": round(time.time() - began), "triedSnmp": bool(community), "by": hashlib.sha256(key + b"computer").hexdigest()[:10]},
@@ -732,12 +757,16 @@ def start_scan(args):
     gateway, dev = default_route()
     if not args.allow_vpn and (TUNNEL_RE.match(dev) or any(n["tunnel"] for n in nets if n["name"] == dev)):
         sys.exit("Refused: a VPN is on, so this computer's traffic goes into another network. Turn the VPN off and run this again.")
-    near = [n for n in nets if not n["tunnel"] and any(n["net"].subnet_of(p) for p in PRIVATE)]
+    if args.allow_vpn:
+        nets = [{**n, "tunnel": False} for n in nets]
+    near = [n for n in nets if not n["tunnel"] and n["net"].num_addresses > 2 and any(n["net"].subnet_of(p) for p in PRIVATE)]
     near.sort(key=lambda n: n["name"] != dev)
     text = args.range
     if not text:
         if not near:
-            sys.exit("This computer is not on a private network. Connect to the network you want to scan and run this again.")
+            odd = ", ".join(n["name"] for n in nets if n["tunnel"])
+            sys.exit("This computer is not on a private network. Connect to the network you want to scan and run this again."
+                     + (f" Only VPN or virtual connections were found ({clean(odd)}). If one of them really is your own network, add --allow-vpn." if odd else ""))
         n = near[0]
         guess = n["net"] if n["net"].num_addresses <= MAX_HOSTS else ipaddress.ip_network(f"{n['ip']}/24", strict=False)
         if not sys.stdin.isatty():

@@ -202,10 +202,11 @@ function hostConfig(b:Board,d:Device,ifs:IfaceRow[]):string{
 export type ConfigFile={device:string;filename:string;text:string;flavor:string};
 export function deviceConfigs(b:Board):ConfigFile[]{
  const out:ConfigFile[]=[],names=new Set<string>();let ifs:IfaceRow[]|undefined;
- for(const d of [...b.devices].sort(byName)){
-  if(d.kind==='patch'||d.kind==='power')continue;
+ const seen=seenOnly(b);for(const d of [...b.devices].sort(byName)){
+  if(d.kind==='patch'||d.kind==='power'||d.name.startsWith(STAND_IN)&&seen.has(d.id))continue;
   const f=flavorOf(d);let text:string;
   try{
+   if(seen.has(d.id)){const e=b.liveOps!.scan!.devices.find(x=>x.name===d.name)!;text=`# ${d.name}: ${e.what}, seen in a network scan\n# address: ${e.ip}\n# Its settings were not read, so there is no configuration to export.\n`;}else
    if(f==='sonic')text=sonicRunning(d)+'\n';
    else if(f==='iosxr')text=iosxrRunning(d)+'\n';
    else if(f==='ciena')text=cienaRunning(d)+'\n';

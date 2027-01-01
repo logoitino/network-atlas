@@ -716,7 +716,7 @@ function addStandIns(devs:Map<string,DiscoveredDevice>,links:readonly {a:string;
  const out:DiscoveredNeighbor[][]=[];
  for(let i=0;i<join.length;i+=STAND_IN_PORTS){const n=i/STAND_IN_PORTS,name=STAND_IN+(n?`-${n+1}`:'');
   const nbs:DiscoveredNeighbor[]=join.slice(i,i+STAND_IN_PORTS).map((d,k)=>({localPort:`Gi1/0/${k+1}`,remoteDevice:d.name,remotePort:d.draw?.kind==='router'?'LAN':'NIC1',protocol:'assumed'}));
-  if(n)nbs.push({localPort:'Gi1/0/48',remoteDevice:STAND_IN,remotePort:`Gi1/0/${44+n}`,protocol:'assumed'});
+  if(n)nbs.push({localPort:'Gi1/0/48',remoteDevice:n>1?`${STAND_IN}-${n}`:STAND_IN,remotePort:'Gi1/0/47',protocol:'assumed'}); // one after the other, so the map stays one network
   devs.set(name,{name,vendor:'cisco',role:'core-switch',vlans:{},interfaces:[],routes:[],neighbors:nbs,standIn:true,what:'Stand-in',why:'a scan cannot see cables or Wi-Fi',explicitNoRouting:true,draw:{kind:'switch',modelKey:'c9300-48p',label:'a stand-in for the wiring'}});out.push(nbs);}
  return out;
 }
@@ -1152,6 +1152,8 @@ export function parseDiscoveryInput(raw:string,siteName?:string):DiscoveryResult
      vlans,interfaces:ifaces,routes,ospf,neighbors,
     });
    }
+   // a switch may know a device by another name than the one it announces: the address says they are one
+   if(scan){const byIp=new Map(devs.filter(d=>d.mgmtIp).map(d=>[d.mgmtIp!,d.name])),known=new Set(devs.map(d=>d.name));for(const d of devs)for(const n of d.neighbors){const same=n.remoteIp?byIp.get(n.remoteIp):undefined;if(same&&!known.has(cleanName(n.remoteDevice)))n.remoteDevice=same;}}
    return buildDiscoveredBoard(devs,{
     siteName:siteName||(scan?`Scan of ${scan.range}`:'Collector Snapshot'),
     source:typeof snap.source==='string'?snap.source:'collector-json',
