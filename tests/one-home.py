@@ -42,14 +42,19 @@ def did(a, b):
     if not out: out += ['hold ' + x for x in sorted(set(b['held']) - set(a['held']))]
     return ' | '.join(out)
 
+def opened(c, screen, store):
+    """the screen as it is after the first click: a saved lab a few minutes old is greeted by a Welcome back card, which covers part of it until then"""
+    pg = c.fresh(screen, store); pg.wait_for_timeout(250)
+    if pg.locator('.welcome-back').count(): pg.evaluate("()=>window.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))"); pg.wait_for_timeout(200)
+    return pg
+
 def job(a):
     kind, where, part, of, store = a; out = []
     with sync_playwright() as p:
         b = R.launch(p); c = R.Crawl(b, 'desktop', 1440, 900); pg = None
         def start():
             nonlocal pg
-            pg = c.fresh('network', store); pg.wait_for_timeout(250)
-            if pg.locator('.welcome-back').count(): pg.mouse.click(700, 860); pg.wait_for_timeout(150)
+            pg = opened(c, 'network', store)
             if kind == 'menu': c.top(where)
             if kind == 'learn': pg.get_by_role('button', name='Learn ▾', exact=True).click(); pg.wait_for_timeout(200)
         loc = {'menu': lambda: c.items(), 'learn': lambda: pg.locator('.learn-pop button'), 'frame': lambda: pg.locator(FRAME)}[kind]
@@ -81,7 +86,7 @@ def page(a):
     where, store = a; by = collections.defaultdict(set)
     with sync_playwright() as p:
         b = R.launch(p); c = R.Crawl(b, 'desktop', 1440, 900); q = '#root button:not(nav.workspaces *):not(.menu-bar *):not(.v31-hud *):not(.bd-tabs *):not(.st-nav *):not(.st-steps *):not(header.pl-tools *):visible'
-        pg = c.fresh(where, store); pg.wait_for_timeout(500); n = min(pg.locator(q).count(), 60)
+        pg = opened(c, where, store); pg.wait_for_timeout(500); n = min(pg.locator(q).count(), 60)
         for i in range(n):
             e = pg.locator(q).nth(i)
             try: name = e.evaluate(NAME)
@@ -93,7 +98,7 @@ def page(a):
             pg.wait_for_timeout(900); h2 = pg.evaluate('location.hash')
             for f in got: by['saves ' + f].add(name)
             if h2 != h and not re.search(r'^(Practice|Open|Start) ', name) and h2 != '#network': by['goes to ' + h2].add(name)   # the map opens on a different lesson or lab each time
-            pg = c.fresh(where, store); pg.wait_for_timeout(300)
+            pg = opened(c, where, store); pg.wait_for_timeout(300)
         b.close()
     return [f'{where}: ' + ', '.join(f'“{x}”' for x in sorted(l)) + ' ' + d for d, l in by.items() if len(l) > 1]
 
@@ -106,25 +111,25 @@ def reach(a):
             try: f()
             except Exception as e: bad.append(f'{at}: {what} cannot be opened ({str(e).splitlines()[0][:90]})')
         def tools():
-            pg = c.fresh('network', store); pg.locator('.tools-open:visible, .hud-stepper button:visible, .v31-hud button:visible:text-is("Show tools")').first.click(timeout=15000); pg.get_by_role('complementary', name='Build workflow').wait_for(timeout=15000)
+            pg = opened(c, 'network', store); pg.locator('.tools-open:visible, .hud-stepper button:visible, .v31-hud button:visible:text-is("Show tools")').first.click(timeout=15000); pg.get_by_role('complementary', name='Build workflow').wait_for(timeout=15000)
             hide = pg.get_by_role('button', name='Hide tools', exact=True)
             if tag == 'desktop' and hide.count(): hide.click(); pg.wait_for_timeout(400); assert pg.evaluate("()=>document.activeElement!==document.body"), 'the focus is lost when the tools close'
         def health(screen, view=None):
             def go():
-                pg = c.fresh(screen, store); pg.wait_for_timeout(300)
+                pg = opened(c, screen, store); pg.wait_for_timeout(300)
                 if view: pg.get_by_label('Workspace view', exact=True).select_option(view); pg.wait_for_timeout(700)
                 pg.evaluate("()=>document.activeElement?.blur()"); pg.keyboard.press('Alt+k'); h = pg.locator('.check-panel .health-head'); h.wait_for(timeout=15000); q = h.bounding_box(); assert q and q['height'] > 30 and q['y'] + q['height'] <= size[1], f'not in view: {q}'
             return go
         def learn(words, sel):
-            def go(): pg = c.fresh('network', store); pg.get_by_role('button', name='Learn ▾', exact=True).click(timeout=15000); pg.locator('.learn-pop button').filter(has_text=re.compile('^' + words)).first.click(timeout=15000); pg.locator(sel).first.wait_for(timeout=15000)
+            def go(): pg = opened(c, 'network', store); pg.get_by_role('button', name='Learn ▾', exact=True).click(timeout=15000); pg.locator('.learn-pop button').filter(has_text=re.compile('^' + words)).first.click(timeout=15000); pg.locator(sel).first.wait_for(timeout=15000)
             return go
         def exams():
-            pg = c.fresh('network', store); t = pg.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Exam Center', exact=True)
+            pg = opened(c, 'network', store); t = pg.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Exam Center', exact=True)
             if t.count() and t.is_visible(): t.click()
             elif pg.get_by_label('Workspace', exact=True).is_visible(): pg.get_by_label('Workspace', exact=True).select_option('exams')
             else: learn('Certification Exam Center', '[aria-label="Certification Exam Center"]')(); return
             pg.get_by_label('Certification Exam Center').first.wait_for(timeout=15000)
-        def plans(): pg = c.fresh('studio/plan', store); pg.get_by_role('group', name='Studio workspace').get_by_role('button', name='Floor Plans').click(timeout=15000); pg.locator('.plans').wait_for(timeout=15000)
+        def plans(): pg = opened(c, 'studio/plan', store); pg.get_by_role('group', name='Studio workspace').get_by_role('button', name='Floor Plans').click(timeout=15000); pg.locator('.plans').wait_for(timeout=15000)
         check('the build tools', tools); check('the lessons', learn('Learning path', '[aria-label="Learning path"]')); check('the exams', exams); check('the floor plans from Project Studio', plans)
         for s, v in (('network', None), ('network', '3d'), ('datacenter', None), ('datacenter', 'floor'), ('world', None)): check(f'the health check in {s}{" " + v if v else ""}', health(s, v))
         b.close()
@@ -133,7 +138,7 @@ def reach(a):
 def names(a):
     screen, store = a
     with sync_playwright() as p:
-        b = R.launch(p); c = R.Crawl(b, 'desktop', 1440, 900); c.fresh(screen, store); c.pg.wait_for_timeout(500)
+        b = R.launch(p); c = R.Crawl(b, 'desktop', 1440, 900); opened(c, screen, store); c.pg.wait_for_timeout(300)
         l = c.pg.locator(FRAME).evaluate_all('(l)=>l.map(' + NAME + ')'); b.close()
     return [f'{screen}: “{n}” is there {k} times' for n, k in collections.Counter(x for x in l if x).items() if k > 1 and n not in SAME_NAME]
 
