@@ -150,7 +150,7 @@ export function LiveImportDialog({initialTab='cli',initialSiteName,previous,onAp
        {result&&!result.ok&&<div className="lo-err" role="alert">{result.error}</div>}
        {result&&result.ok&&<>
         <div className="lo-stats">
-         <span className="lo-stat">{result.devices.filter(d=>!d.standIn).length} devices</span>
+         <span className="lo-stat">{result.board.liveOps?.deviceCount??0} devices</span>
          <span className="lo-stat">{result.links.filter(l=>l.protocol!=='assumed').length} links{scan?' seen':''}</span>
          <span className="lo-stat info">{result.vlans.length} VLANs</span>
          <span className="lo-stat info">{result.subnets.length} subnets</span>

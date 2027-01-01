@@ -43,6 +43,7 @@ SCHEMA = "network-atlas-collector-v1"
 
 OID_SYS_NAME  = "1.3.6.1.2.1.1.5.0"
 OID_SYS_DESCR = "1.3.6.1.2.1.1.1.0"
+OID_SYS_SERVICES = "1.3.6.1.2.1.1.7.0"
 OID_IF_DESCR  = "1.3.6.1.2.1.2.2.1.2"
 OID_IP_ADDR   = "1.3.6.1.2.1.4.20.1.1"
 OID_IP_MASK   = "1.3.6.1.2.1.4.20.1.3"
@@ -126,8 +127,13 @@ def snmp_walk(host: str, community: str, oid: str, timeout: int = 3) -> list[tup
 NETWORK_MAKER_RE = re.compile(r"cisco|\bios\b|nx-os|arista|\beos\b|juniper|junos|aruba|aos-cx|procurve|hewlett|forti|palo alto|pan-os|ubiquiti|unifi|edgeos|edgeswitch|mikrotik|routeros|netgear|tp-link|meraki|extreme|brocade|ruckus|dell.{0,20}(?:switch|networking)", re.I)
 
 # what a device calls itself has to say it is network gear. A maker's name is not enough: Cisco makes phones, HP makes printers
-NETWORK_GEAR_RE = re.compile(r"switch|router|firewall|gateway|access point|wireless (?:lan )?controller|catalyst|nexus|\bios\b|ios[- ]x[er]|nx-os|\beos\b|junos|aos-cx|arubaos|procurve|fortigate|fortios|pan-os|edgeos|edgeswitch|unifi|ubnt|\busw|\buap|routeros|\bJ9\d{3}A", re.I)
-NOT_GEAR_RE = re.compile(r"phone|print|laserjet|jetdirect|officejet|camera|\bups\b|multi-environment", re.I)
+NETWORK_GEAR_RE = re.compile(r"switch|router|firewall|gateway|access point|wireless (?:lan )?controller|catalyst|nexus|\bios\b|ios[- ]x[er]|nx-os|\beos\b|junos|aos-cx|arubaos|procurve|fortigate|fortios|pan-os|edgeos|edgeswitch|unifi|ubnt|\busw|\buap|routeros|mikrotik|\baruba|extremexos|extreme networks|ironware|fastiron|ruckus|brocade|powerconnect|dell.{0,25}networking|comware|versatile routing|\bvrp\b|adaptive security|firepower|meraki|\bdgs-|\bdes-|zyxel|sonicwall|watchguard|fireware|pfsense|opnsense|openwrt|\budm|\bsonic\b|cumulus|vyos|\bJ9\d{3}A", re.I)
+NOT_GEAR_RE = re.compile(r"phone|print|laserjet|jetdirect|officejet|camera|\bups\b|multi-environment|\bwindows\b|diskstation|synology|\bqnap\b|\besxi\b", re.I)
+
+def is_gear(descr, services):
+    """is this a switch, router, firewall or access point? By what it calls itself, or by the jobs it says it does
+    (sysServices: 2 passes traffic on a network, 4 between networks)"""
+    return not NOT_GEAR_RE.search(descr) and bool(NETWORK_GEAR_RE.search(descr) or services & 6)
 
 def infer_vendor(descr: str) -> str:
     d = descr.lower()
@@ -138,12 +144,12 @@ def infer_vendor(descr: str) -> str:
     if "forti" in d: return "fortinet"
     if "palo alto" in d or "pan-os" in d: return "paloalto"
     if "ubiquiti" in d or "unifi" in d: return "ubiquiti"
-    return "cisco"
+    return "cisco" if re.search(r"cisco|\bios\b|nx-os|meraki", d) else "generic"
 
 def infer_role(name: str, descr: str) -> str:
     t = f"{name} {descr}".lower()
-    if any(k in t for k in ("fw", "firewall", "srx", "fortigate", "pa-", "asa", "ftd")): return "firewall"
-    if any(k in t for k in ("ap-", "wifi", "wlan", "cw9166", "access point")): return "ap"
+    if any(k in t for k in ("fw", "firewall", "srx", "fortigate", "pa-", "asa", "ftd", "adaptive security", "firepower", "meraki mx", "pfsense", "opnsense", "sonicwall", "watchguard")): return "firewall"
+    if any(k in t for k in ("ap-", "meraki mr", "wifi", "wlan", "cw9166", "access point")): return "ap"
     if any(k in t for k in ("c8300", "isr", "asr", "mx204", "router", "edge", "wan", "isp")): return "router"
     return "switch"
 
@@ -175,6 +181,8 @@ def collect_snmp(seeds: list[str], community: str, inside=None, follow: bool = F
             continue
         sys_name = clean(short_host(names[0][1] if names else host)) or host
         sys_descr = clean(descrs[0][1], limit=300) if descrs else ""
+        jobs = snmp_walk(host, community, OID_SYS_SERVICES) if follow else []
+        services = int(jobs[0][1]) if jobs and jobs[0][1].isdigit() else 0
         if_map = {oid.split(".")[-1]: val for oid, val in snmp_walk(host, community, OID_IF_DESCR)}
         loc_ports = {oid.split(".")[-1]: val for oid, val in snmp_walk(host, community, OID_LLDP_LOC_PORT)}
         ips = {tuple(oid.rsplit(".", 4)[-4:]): val for oid, val in snmp_walk(host, community, OID_IP_ADDR)}
@@ -226,6 +234,7 @@ def collect_snmp(seeds: list[str], community: str, inside=None, follow: bool = F
             "vendor": infer_vendor(sys_descr),
             "model": sys_descr[:80],
             "role": infer_role(sys_name, sys_descr),
+            **({"gear": is_gear(sys_descr, services)} if follow else {}),
             "interfaces": ifaces,
             "neighbors": neighbors,
         })
@@ -288,7 +297,8 @@ def clean(text, mac="", limit=60):
     """a device's own words, safe to print and to keep: no control characters, no hardware address (some printers, phones and
     speakers put theirs in their name or port), and not too long"""
     text = "".join(c if unicodedata.category(c)[0] != "C" else " " for c in str(text)[:400])
-    text = re.sub(r"(?:[0-9A-Fa-f]{2}[ :.-]?){5}[0-9A-Fa-f]{2}", "", text)
+    # with a digit in it: "Facade Decade" is a name
+    text = re.sub(r"(?:[0-9A-Fa-f]{2}[ :.-]?){5}[0-9A-Fa-f]{2}|\b(?:[0-9A-Fa-f]{1,2}:){5}[0-9A-Fa-f]{1,2}\b", lambda m: "" if re.search(r"\d", m.group()) else m.group(), text)
     text = re.sub(r"\b(?:s/?n|serial(?:\s*(?:no|number|#))?)\b[\s.:#=]*[A-Za-z0-9-]{4,}", "", text, flags=re.I)
     squeezed = re.sub(r"[ :.-]", "", text).upper()
     for m in KNOWN_MACS | ({mac} if mac else set()):
@@ -354,8 +364,12 @@ def own_networks():
     out = []
     for name, ip, plen, tunnel in rows:
         net = ipaddress.ip_network(f"{ip}/{plen}", strict=False)
-        if VIRTUAL_RE.search(name) or net.is_loopback or net.is_link_local:
+        if net.is_loopback or net.is_link_local:
             continue
+        if VIRTUAL_RE.search(name):
+            if not name.startswith("vEthernet"):
+                continue
+            tunnel = True   # Hyper-V can put the real network behind one of these: set aside, but named in the message
         out.append({"name": name, "ip": ip, "net": net, "tunnel": tunnel or plen >= 31})
     return out
 
@@ -722,23 +736,27 @@ def scan_range(net, own, gateway, community="", names=True):
                 f["model"] = re.sub(r"^(Linux|Darwin|FreeBSD|SunOS|Windows) \S+", r"\1", f["model"])
                 if len(f["name"]) > 2 and f["name"] != f["mgmtIp"]:
                     f["model"] = re.sub(re.escape(f["name"]), "", f["model"], flags=re.I).strip()
-            if not (NETWORK_GEAR_RE.search(f["model"]) and not NOT_GEAR_RE.search(f["model"])):   # a printer that allows SNMP is still a printer
+            if not f.pop("gear", is_gear(f["model"], 0)):   # a printer that allows SNMP is still a printer
                 if not old:
                     old = {"name": f["name"], "mgmtIp": f["mgmtIp"], "seen": {"how": ["snmp"], "ports": [], "services": []}}
                     devices.append(old)
+                old["seen"]["how"] = sorted({*old["seen"]["how"], "snmp"})
                 old["seen"].setdefault("says", {})["snmp"] = f["model"][:60]
             elif old:
                 f["seen"] = old["seen"]
+                f["seen"]["how"] = sorted({*f["seen"]["how"], "snmp"})
                 f["name"] = f["name"] or old["name"]
                 old.clear()
                 old.update(f)
             else:
+                f["seen"] = {"how": ["snmp"], "ports": [], "services": []}
                 devices.append(f)
         if not names:
             label = {d["name"]: d["mgmtIp"] for d in devices}
             for d in devices:
                 for n in d.get("neighbors", []):
                     n["remoteDevice"] = label.setdefault(n["remoteDevice"], n.get("remoteIp") or f"neighbor-{len(label) + 1}")
+                    n.pop("remotePlatform", None)
                     for k in ("localPort", "remotePort"):   # people put names in port labels too
                         if not PORT_NAME_RE.fullmatch(n[k]):
                             n[k] = "Port"
@@ -756,7 +774,7 @@ def start_scan(args):
     nets = own_networks()
     gateway, dev = default_route()
     if not args.allow_vpn and (TUNNEL_RE.match(dev) or any(n["tunnel"] for n in nets if n["name"] == dev)):
-        sys.exit("Refused: a VPN is on, so this computer's traffic goes into another network. Turn the VPN off and run this again.")
+        sys.exit(f"Refused: this computer's traffic goes through '{clean(dev)}', which is a VPN or a virtual connection, so this may not be your own network. If a VPN is on, turn it off and run this again. If that connection really is your own network, add --allow-vpn.")
     if args.allow_vpn:
         nets = [{**n, "tunnel": False} for n in nets]
     near = [n for n in nets if not n["tunnel"] and n["net"].num_addresses > 2 and any(n["net"].subnet_of(p) for p in PRIVATE)]

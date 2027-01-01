@@ -198,10 +198,12 @@ D={'10.0.0.2':('SW-ABCDEF.corp.lan','Cisco IOS Software [Everest], Catalyst L3 S
 '10.0.0.40':('NPI-LOBBY','HP ETHERNET MULTI-ENVIRONMENT,ROM none,JETDIRECT,JD153',[('SW-CORE','3c52.82ab.cdef','10.0.0.2')]),
 '10.0.0.41':('SEP-DESK','Cisco IP Phone 7960',[('SW-CORE','Port 1','10.0.0.2')]),
 '10.0.0.50':('J97','Hewlett-Packard J9729A Switch 2920-48G-PoE+',[]),
-'10.0.0.60':('payroll-box','Linux payroll-box 6.1.0 x86_64',[])}.get(host)
+'10.0.0.60':('payroll-box','Linux payroll-box 6.1.0 x86_64',[]),
+'10.0.0.70':('ODD1','Acme NetBox 24T',[('FAR-SW','Gi0/1','192.168.9.9')])}.get(host)
 if not D:sys.exit(1)
 T='.1.0.8802.1.1.2.1.4.1.1.%d.10.%d.1 "%s"'
 if oid.endswith('1.5.0'):print('.'+oid+' "'+D[0]+'"')
+elif oid.endswith('1.1.7.0'):print('.'+oid+' '+('6' if host=='10.0.0.70' else '72'))
 elif oid.endswith('1.1.0'):print('.'+oid+' "'+D[1]+'"')
 elif oid.endswith('2.2.1.2'):print('.1.3.6.1.2.1.2.2.1.2.1 "Gi1/0/1"');print('.1.3.6.1.2.1.2.2.1.2.2 "to payroll 3c:52:82:ab:cd:ef"')
 elif oid.endswith('4.1.1.9'):[print(T%(9,i+1,n[0])) for i,n in enumerate(D[2])]
@@ -209,7 +211,7 @@ elif oid.endswith('4.1.1.7'):[print(T%(7,i+1,n[1])) for i,n in enumerate(D[2])]
 elif oid.endswith('4.2.1.3'):[print('.1.0.8802.1.1.2.1.4.2.1.3.10.%d.1.1.4.%s 2'%(i+1,n[2])) for i,n in enumerate(D[2])]
 `);chmodSync(w,0o755);
  out=py(`import ipaddress,io,contextlib
-up={"10.0.0.2":[22],"10.0.0.9":[],"10.0.0.40":[631],"10.0.0.50":[22],"10.0.0.60":[22]}
+up={"10.0.0.2":[22],"10.0.0.9":[],"10.0.0.40":[631],"10.0.0.50":[22],"10.0.0.60":[22],"10.0.0.70":[]}
 m.ping=lambda ip:ip in up
 m.arp_table=lambda:{"10.0.0.2":"3C5282ABCDEF"}
 m.open_ports=lambda ip:up.get(ip,[])
@@ -223,18 +225,46 @@ test('v86: with SNMP on, no hardware address reaches the file in any field or an
 test('v86: a printer or phone with a neighbor is not a switch; a switch is, and its link is kept',()=>{
  const r=parseDiscoveryInput(snmpScan(true));assert.ok(r.ok,r.error);const e=(ip:string)=>r.board.liveOps!.scan!.devices.find(d=>d.ip===ip)!;
  assert.equal(e('10.0.0.40').what,'Printer');assert.equal(e('10.0.0.40').read,undefined);assert.equal(e('10.0.0.60').read,undefined);
- assert.equal(e('10.0.0.2').what,'Switch');assert.equal(e('10.0.0.2').read,true);assert.equal(r.devices.find(d=>d.mgmtIp==='10.0.0.50')!.vendor,'aruba','Hewlett-Packard switches keep their maker');assert.equal(r.board.liveOps!.linkCount,1);
+ assert.equal(e('10.0.0.2').what,'Switch');assert.equal(e('10.0.0.2').read,true);assert.equal(r.devices.find(d=>d.mgmtIp==='10.0.0.50')!.vendor,'aruba','Hewlett-Packard switches keep their maker');assert.equal(r.board.liveOps!.linkCount,2);
+ assert.equal(e('10.0.0.70').read,true,'gear by the job it says it does');assert.ok(r.warnings.some(w=>/answered SNMP/.test(w))&&!r.warnings.some(w=>/^No device/.test(w)));
+ const far=r.board.liveOps!.scan!.devices.find(d=>d.name==='FAR-SW')!;assert.deepEqual([far.read,far.mentioned,far.what,far.why],[undefined,true,'Not contacted','named by ODD1']);assert.equal(r.board.liveOps!.deviceCount,7);
+ const again=parseBoard(JSON.stringify(r.board));assert.doesNotMatch(JSON.stringify(bom(again).rows),/9300/,'hardware nobody identified is not in the parts list');assert.ok(!compareScans(r.board.liveOps!.scan!,{...r.board.liveOps!.scan!,devices:r.board.liveOps!.scan!.devices.filter(d=>!d.mentioned)}).missing.length);
  assert.equal(py(`g=lambda s:bool(m.NETWORK_GEAR_RE.search(s) and not m.NOT_GEAR_RE.search(s))
 print(g("Cisco IP Phone 7960 switch"),g("Cisco IOS Software"),g("curious biosphere"))`),'False True False');
 });
 test('v86: --no-names leaves no name in descriptions, port labels or interfaces either',()=>{
- const raw=snmpScan(false);assert.doesNotMatch(raw,/payroll|CORP|LOBBY|DESK|SW-/i);assert.ok(parseDiscoveryInput(raw).ok);
+ const raw=snmpScan(false);assert.doesNotMatch(raw,/payroll|CORP|LOBBY|DESK|SW-|FAR|ODD/i);assert.ok(parseDiscoveryInput(raw).ok);
 });
 test('v86: unrelated networks are not "unchanged", big maps stay one network, and exports invent no settings',()=>{
- const m=(range:string,ip:string)=>({range,devices:[{ip,name:'a',what:'x',ports:[]}]});const c=compareScans(m('192.168.1.0/24','192.168.1.5'),m('10.0.0.0/24','10.0.0.5'));assert.equal(c.apart,true);assert.match(changesLine(c),/two different networks/);
+ const m=(range:string,ip:string)=>({range,devices:[{ip,name:'a',what:'x',ports:[]}]});const c=compareScans(m('192.168.1.0/24','192.168.1.5'),m('10.0.0.0/24','10.0.0.5'));assert.equal(c.apart,true);assert.match(changesLine(c),/different ranges, with no addresses in common/);
  assert.equal(compareScans(m('192.168.0.0/23','192.168.1.5'),m('192.168.1.0/24','192.168.1.5')).apart,false);assert.equal(compareScans(m('192.168.1.0/24','192.168.1.5'),m('192.168.0.0/23','192.168.0.5')).apart,false);
  const b=parseDiscoveryInput(JSON.stringify({schema:'network-atlas-collector-v1',source:'range-scan',scan:{range:'192.168.0.0/22',gateway:'192.168.0.1'},devices:Array.from({length:1022},(_,i)=>dev(`192.168.${(i+1)>>8}.${(i+1)&255}`,'iPhone'))})).board;
  const near=new Map<string,string[]>();for(const x of b.cables)for(const [p,q] of [[x.a.device,x.b.device],[x.b.device,x.a.device]])near.set(p,[...(near.get(p)??[]),q]);
  const seen=new Set([b.devices[0].id]),todo=[b.devices[0].id];while(todo.length)for(const n of near.get(todo.pop()!)??[])if(!seen.has(n)){seen.add(n);todo.push(n);}assert.equal(seen.size,b.devices.length);
  const small=parseDiscoveryInput(SCAN([dev('192.168.1.1','Router',{gateway:true}),dev('192.168.1.5','Printer',{ports:[631]})])).board,cfg=deviceConfigs(small);assert.equal(cfg.length,2);for(const f of cfg)assert.match(f.text,/not read, so there is no configuration/);assert.doesNotMatch(designReport(small,{diagnosis:false}),/OptiPlex|Archer/);
+});
+
+test('v86: network gear of many makers is recognized, and what is not gear is not',()=>{
+ const gear=['Aruba JL665A 6300M 48G FL.10.10','ExtremeXOS (X440G2-48t) version 31.7','Brocade Communications Systems, ICX7250, IronWare','Ruckus Wireless, Inc. ICX7150','Dell EMC Networking N3248TE-ON','PowerConnect 5548','HPE Comware Platform Software','H3C Comware Software','Huawei Versatile Routing Platform Software VRP','Cisco Adaptive Security Appliance Version 9.16','Cisco Firepower Threat Defense','Meraki MX64 Cloud Managed Security Appliance','Meraki MR46 Cloud Managed AP','D-Link DGS-1210-28','ZyXEL GS1900-24','SonicWALL TZ 370','WatchGuard Fireware v12','pfSense fw 2.7 FreeBSD','Linux UDM-Pro 4.19','OpenWrt 23.05','SONiC Software Version','Cumulus Linux 5.6','RouterOS CCR2004','FortiGate-100F','Arista Networks EOS version 4.30','Juniper Networks, Inc. ex4300 JUNOS 21','Cisco NX-OS(tm) nxos.9.3','Linux ubnt 4.14','EdgeSwitch 24-Port','Hewlett-Packard J9729A'];
+ const not=['HP ETHERNET MULTI-ENVIRONMENT,JETDIRECT','Brother NC-8300h print server','Cisco IP Phone 8841','Hardware: Intel64 Family 6 - Software: Windows Version 10.0','Linux DiskStation 4.4.302','Linux nas 5.10','APC Smart-UPS 1500 UPS','AXIS P3245 Network Camera','VMware ESXi 8.0'];
+ const o=JSON.parse(py(`import json as j
+print(j.dumps([[m.is_gear(x,0) for x in j.loads(${JSON.stringify(JSON.stringify(gear))})],[m.is_gear(x,76 if "Windows" in x else 72) for x in j.loads(${JSON.stringify(JSON.stringify(not))})],m.is_gear("Acme box",2),m.is_gear("Acme box",72),m.infer_vendor("RouterOS CCR2004"),m.clean("Facade Decade")]))`));
+ assert.deepEqual(gear.filter((_,i)=>!o[0][i]),[]);assert.deepEqual(not.filter((_,i)=>o[1][i]),[]);assert.deepEqual(o.slice(2),[true,false,'generic','Facade Decade']);
+ assert.equal(identify('x',{...IDLE,how:['snmp'],says:{snmp:'HP JETDIRECT'}}).what,'Printer');
+});
+test('v86: on Windows a virtual switch is named, not silently dropped',()=>{
+ const o=py(`m.sys.platform="win32"
+m.run=lambda c,timeout=15:json.dumps([{"InterfaceAlias":"vEthernet (External)","IPAddress":"192.168.1.9","PrefixLength":24,"Physical":False,"Description":"Hyper-V Virtual Ethernet Adapter"}]) if "Get-NetIPAddress" in c[-1] else json.dumps({"NextHop":"192.168.1.1","InterfaceAlias":"vEthernet (External)"})
+m.scan_range=lambda net,*a:{"schema":"x","scan":{"seconds":1},"devices":[],"net":str(net)}
+import os
+for extra in ([],["--allow-vpn"]):
+  m.sys.argv=["x","--range","192.168.1.0/24","--confirm-authorized","--out",os.path.join(os.environ["HOME"],"o.json")]+extra
+  try:m.main();print("RAN")
+  except SystemExit as e:print(e)`);
+ assert.match(o,/vEthernet \(External.*--allow-vpn/);assert.match(o,/RAN/);
+});
+
+test('v86: no pattern in the script has a doubled backslash (it would never match)',()=>{
+ const bad=ATLAS_COLLECTOR_SCRIPT.split('\n').filter(l=>/r"[^"]*\\\\[bdsSw]/.test(l));assert.deepEqual(bad,[]);
+ assert.deepEqual(JSON.parse(py(`print(json.dumps([m.infer_vendor("IOS XE Software"),m.infer_vendor("curious")]))`)),['cisco','generic']);
 });

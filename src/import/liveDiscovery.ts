@@ -766,7 +766,7 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
     devMap.set(rName,{
      name:rName,vendor:v,model:nb.remotePlatform,role,mgmtIp:nb.remoteIp,
      vlans:{},interfaces:nb.remoteIp?[{name:'Mgmt0',ip:nb.remoteIp,mask:M24}]:[],
-     routes:[],neighbors:[],inferred:true,
+     routes:[],neighbors:[],inferred:true,...(opts?.scan?{what:'Not contacted',why:`named by ${d.name}`}:{}),
     });
    }
   }
@@ -882,9 +882,10 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   }
  }
  if(opts?.scan){
-  const read=allDevs.filter(d=>d.seen&&!d.what).length,quiet=allDevs.filter(d=>d.seen&&d.seen.how.length===1&&d.seen.how[0]==='arp').length;
+  const read=allDevs.filter(d=>d.seen&&!d.what).length,answered=allDevs.filter(d=>d.seen&&(!d.what||d.seen.how.includes('snmp'))).length,named=allDevs.filter(d=>d.inferred).length,quiet=allDevs.filter(d=>d.seen&&d.seen.how.length===1&&d.seen.how[0]==='arp').length;
   warnings.unshift(`A scan sees who is there, not the cables or the Wi-Fi: the links through “${STAND_IN}” are drawn so you can work with the map, they were not seen.`);
-  if(opts.scan.triedSnmp)warnings.push(read?`${read} device(s) allowed SNMP: their model, addresses and neighbors were read. The others were only seen.`:'No device allowed SNMP with that community, so all of them were only seen.');
+  if(opts.scan.triedSnmp)warnings.push(!answered?'No device answered SNMP with that community, so all of them were only seen.':`${answered} device(s) answered SNMP. ${read?`${read} of them are network gear: their model, addresses and neighbors were read.`:'None of them is network gear, so they were only seen.'}`);
+  if(named)warnings.push(`${named} device(s) were only named by another device and not contacted.`);
   if(quiet)warnings.push(`${quiet} device(s) were there but did not answer a ping. Phones do that while they sleep.`);
  }
  if(anyCredsStripped)warnings.unshift('Credentials/passwords were stripped on import and are not stored in the board.');
@@ -1003,7 +1004,7 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
   source:(opts?.source?.trim()||'cli-capture').slice(0,60),
   collectedAt:opts?.collectedAt||new Date().toISOString().slice(0,19)+'Z',
   readOnly:true,
-  deviceCount:allDevs.filter(d=>!d.standIn).length,
+  deviceCount:allDevs.filter(d=>!d.standIn&&!(opts?.scan&&d.inferred)).length,
   linkCount:appliedLinks.filter(l=>l.protocol!=='assumed').length,
   ...(opts?.scan?{scan:{range:opts.scan.range,...(opts.scan.by?{by:opts.scan.by}:{}),devices:allDevs.filter(d=>!d.standIn).map(scanEntry)}}:{}),
  };
@@ -1025,7 +1026,9 @@ export function buildDiscoveredBoard(inputDevices:DiscoveredDevice[],opts?:{site
 }
 
 const ipOrder=(ip?:string)=>(ip??'').split('.').reduce((a,o)=>a*256+(Number(o)||0),0);
-const scanEntry=(d:DiscoveredDevice):ScanEntry=>({name:d.name,ip:d.mgmtIp??'',what:d.what??(d.role==='core-switch'?'Switch':d.role[0].toUpperCase()+d.role.slice(1)),ports:d.seen?.ports??[],...(d.seen?.id?{id:d.seen.id}:{}),...(d.maker?{maker:d.maker}:{}),...(d.why?{why:d.why}:{}),...(d.what?{}:{read:true})});
+const scanEntry=(d:DiscoveredDevice):ScanEntry=>({name:d.name,ip:d.mgmtIp??'',what:d.what??(d.role==='core-switch'?'Switch':d.role[0].toUpperCase()+d.role.slice(1)),ports:d.seen?.ports??[],...(d.seen?.id?{id:d.seen.id}:{}),...(d.maker?{maker:d.maker}:{}),...(d.why?{why:d.why}:{}),...(d.inferred?{mentioned:true}:d.what?{}:{read:true,...(drawnExactly(d)?{exact:true}:{})})});
+/** the drawing is the model the device says it is, not the nearest thing in the catalog */
+const drawnExactly=(d:DiscoveredDevice)=>{const m=(d.model??'').toLowerCase();return /udm.?pro.?max/.test(m)||(matchHardwareModel(d).label.match(/\d{3,4}/g)??[]).some(n=>m.includes(n));};
 /** the range block of a scan file, or undefined when the file is an older collector snapshot */
 function readScanInfo(v:unknown):ScanInfo|undefined{
  const o=v as {range?:unknown;gateway?:unknown;triedSnmp?:unknown;by?:unknown}|null;if(!o||typeof o!=='object'||typeof o.range!=='string')return undefined;

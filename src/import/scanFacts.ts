@@ -7,12 +7,12 @@ import {makerOf} from './ouiData.ts';
 /** the facts about one address, as the scanner wrote them (parseSeen keeps only these) */
 export type Seen={how:string[];ports:number[];services:string[];id?:string;oui?:string;privateAddress?:boolean;self?:boolean;gateway?:boolean;says?:Record<string,string>;upnp?:{name?:string;maker?:string;model?:string;type?:string}};
 /** what Atlas keeps with the board, so the next scan can be compared */
-export type ScanEntry={id?:string;name:string;ip:string;what:string;ports:number[];maker?:string;why?:string;read?:boolean};
+export type ScanEntry={id?:string;name:string;ip:string;what:string;ports:number[];maker?:string;why?:string;read?:boolean;/** the hardware drawn is the model it says it is */exact?:boolean;/** only named by another device, never contacted */mentioned?:boolean};
 export type ScanMemory={range:string;/** which computer ran it: the codes of another one do not match */by?:string;devices:ScanEntry[]};
 /** the name of what stands in for the wiring a scan cannot see */
 export const STAND_IN='LAN-wiring-not-seen';
 /** devices on the board that a scan only saw, and the stand-in: their hardware and cables are not known */
-export function seenOnly(b:Board):Set<string>{const s=b.liveOps?.scan;if(!s)return new Set();const n=new Set(s.devices.filter(d=>!d.read).map(d=>d.name));return new Set(b.devices.filter(d=>n.has(d.name)||d.name.startsWith(STAND_IN)).map(d=>d.id));}
+export function seenOnly(b:Board):Set<string>{const s=b.liveOps?.scan;if(!s)return new Set();const n=new Set(s.devices.filter(d=>!d.read||!d.exact).map(d=>d.name));return new Set(b.devices.filter(d=>n.has(d.name)||d.name.startsWith(STAND_IN)).map(d=>d.id));}
 export type Draw={kind:Kind;modelKey?:Device['modelKey'];label:string};
 export type Identity={what:string;maker?:string;model?:string;why:string;draw:Draw};
 
@@ -45,6 +45,8 @@ export function identify(name:string,s:Seen):Identity{
  const is=(what:string,why:string,draw:Draw):Identity=>({what,...(maker?{maker}:{}),...(model?{model}:{}),why,draw});
  if(s.gateway||/InternetGatewayDevice/i.test(s.upnp?.type??''))return is('Router',s.gateway?'this network’s way out':'it says it is an internet gateway',s.gateway?ROUTER:AP);
  if(s.self)return is('This computer','the computer the scan ran on',LAPTOP);
+ if(/print|laserjet|jetdirect|officejet|multi-environment/i.test(s.says?.snmp??''))return is('Printer','it says so over SNMP',TOWER);
+ if(/phone/i.test(s.says?.snmp??''))return is('Desk phone','it says so over SNMP',LAPTOP);
  if(/\bAppleTV|Apple TV\b/i.test(text))return is('TV or streaming box','it says it is an Apple TV',TOWER);
  if(NAS_MAKERS.has(maker??'')||/DiskStation|RackStation|\bQNAP\b/i.test(text))return is('Network storage',`${maker??'its maker'} makes storage`,TOWER);
  if(/MacBook|iMac|\bMac(?:mini|Pro|Studio)?\d/i.test(text)||svc('_companion-link')&&has(445,548,22))return is('Mac','it says it is one',LAPTOP);
@@ -75,6 +77,7 @@ function inRange(ip:string,range:string):boolean{const m=/^(\d+)\.(\d+)\.(\d+)\.
 export type ScanChanges={added:ScanEntry[];missing:ScanEntry[];moved:{now:ScanEntry;was:string}[];opened:{now:ScanEntry;ports:number[]}[];same:number;/** the two scans cover different ranges: only addresses in both count */partly:boolean;/** run from two computers: matched by address and name */otherComputer:boolean;/** no address is in both scans: there is nothing to compare */apart:boolean};
 /** What changed between two scans of one network. A device is the same one when its code matches; without a code, when name and address do. */
 export function compareScans(prev:ScanMemory,next:ScanMemory):ScanChanges{
+ const real=(m:ScanMemory):ScanMemory=>({...m,devices:m.devices.filter(d=>!d.mentioned)});prev=real(prev);next=real(next);
  const otherComputer=Boolean(prev.by&&next.by&&prev.by!==next.by),bare=(l:ScanEntry[])=>otherComputer?l.map(({id:_,...e})=>e as ScanEntry):l;
  const left=bare(prev.devices),out:ScanChanges={added:[],missing:[],moved:[],opened:[],same:0,partly:prev.range!==next.range,otherComputer,apart:![...next.devices,{ip:next.range.split('/')[0]}].some(d=>inRange(d.ip,prev.range))&&!inRange(prev.range.split('/')[0],next.range)};
  const take=(f:(p:ScanEntry)=>boolean)=>{const i=left.findIndex(f);return i<0?undefined:left.splice(i,1)[0];};
@@ -86,15 +89,15 @@ export function compareScans(prev:ScanMemory,next:ScanMemory):ScanChanges{
 }
 /** the changes in one line, or that nothing changed */
 export function changesLine(c:ScanChanges):string{
- if(c.apart)return 'These are two different networks, with no addresses in common';
+ if(c.apart)return 'The two scans cover different ranges, with no addresses in common';
  const parts=[c.added.length&&`${c.added.length} new`,c.missing.length&&`${c.missing.length} missing`,c.moved.length&&`${c.moved.length} at a new address`,c.opened.length&&`${c.opened.length} offering something new`].filter(Boolean);
  return parts.length?parts.join(', '):'Nothing changed';
 }
 /** the saved memory from an untrusted board file */
 export function parseScanMemory(v:unknown):ScanMemory|undefined{
  const o=v as {range?:unknown;devices?:unknown}|null;if(!o||typeof o!=='object'||!Array.isArray(o.devices)||typeof o.range!=='string')return undefined;
- const devices=o.devices.slice(0,1100).flatMap((d):ScanEntry[]=>{if(!d||typeof d!=='object')return [];const e=d as Record<string,unknown>,name=str(e.name,40),ip=str(e.ip,40);if(!name||!ip)return [];const id=str(e.id,40),maker=str(e.maker,60),why=str(e.why,90);
-  return [{name,ip,what:str(e.what,60)??'Unknown device',ports:Array.isArray(e.ports)?e.ports.filter((p):p is number=>Number.isInteger(p)).slice(0,60):[],...(id?{id}:{}),...(maker?{maker}:{}),...(why?{why}:{}),...(e.read===true?{read:true}:{})}];});
+ const devices=o.devices.slice(0,1100).flatMap((d):ScanEntry[]=>{if(!d||typeof d!=='object')return [];const e=d as Record<string,unknown>,name=str(e.name,40),ip=str(e.ip,40)??'',mentioned=e.mentioned===true;if(!name||!ip&&!mentioned)return [];const id=str(e.id,40),maker=str(e.maker,60),why=str(e.why,90);
+  return [{name,ip,what:str(e.what,60)??'Unknown device',ports:Array.isArray(e.ports)?e.ports.filter((p):p is number=>Number.isInteger(p)).slice(0,60):[],...(id?{id}:{}),...(maker?{maker}:{}),...(why?{why}:{}),...(e.read===true?{read:true}:{}),...(e.exact===true?{exact:true}:{}),...(mentioned?{mentioned}:{})}];});
  const by=str((o as {by?:unknown}).by,20);
  return {range:o.range.slice(0,40),...(by?{by}:{}),devices};
 }
