@@ -109,6 +109,7 @@ import {globalLearningPaletteItems} from './search.ts';
 import {AskCoach} from './ui/AskCoach';
 import {BootcampLobby} from './ui/BootcampLobby.tsx';
 import {BootcampPanel} from './ui/BootcampPanel.tsx';
+import {LiveImportDialog} from './ui/LiveImportDialog.tsx';
 import {bootcampJumpTo} from './bootcamp/engine.ts';
 import {bootcampTrack} from './bootcamp/tracks.ts';
 import type {BootcampTrackId} from './bootcamp/types.ts';
@@ -1643,7 +1644,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   if(pass&&view==='network'){const k=Math.min(mapSize.w*fitTo.zoom/BASE_W,mapSize.h*fitTo.zoom/BASE_H),r=document.querySelector('main.builder .tool-rail')?.getBoundingClientRect(),o=diagram.current?.getBoundingClientRect(),
     edge=r&&o&&r.height>r.width&&r.left<o.left+60?r.right-o.left+8:0;if(edge&&(railGap||mapSize.w/2+(minX-fitTo.x-BASE_W/fitTo.zoom/2)*k<edge))railGap=Math.max(railGap,edge/k);}
   const left=minX-Math.max(railGap,show2D?60:30)-padL-padRail;
-  const minYf=minY-(phone?(maxY0-minY)*.22+24:dockShown?30:16)-(keep&&keep.size>1&&!phone?(maxY0-minY)*64/Math.max(200,mapSize.h-64)+24:0) /* v48 QA P2-2: room for the selection bar (≈64 px on screen) above the framed group's name plates */; // phone: the tool rail sits over the top strip · v46 QA P2-15: a framed group gets room for the selection bar above it
+  const minYf=minY-(phone?(maxY0-minY)*.22+24:dockShown?30:16)-(keep&&keep.size>1&&!phone?(maxY0-minY)*64/Math.max(200,mapSize.h-64)+24:0)-(board.liveOps&&!phone?(maxY0-minY)*.14+38:0) /* v48 QA P2-2 + v84 Live Ops bar clearance */; // phone: the tool rail sits over the top strip · v46 QA P2-15: a framed group gets room for the selection bar above it
   // Keep gear clear of floating panels on the right and the legend/guide at the bottom.
   /* v48: a docked Mission Guide, PlacePanel or BootcampPanel (right dock > 720px; bottom sheet <= 720px) is measured so all framed gear stays 100% clear & clickable */
   const bcEl=document.querySelector<HTMLElement>('main.builder .bc-panel:not(.is-folded)');
@@ -2539,7 +2540,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   const a=document.createElement('a');a.href=url;a.download=`${slug}.zip`;a.click();window.setTimeout(()=>URL.revokeObjectURL(url),4000);
   note(`Exported ${pk.title}: ${Object.keys(pk.files).length} files (${Object.keys(pk.files).join(', ')}).`);}
  /* v76: a place starts as an empty building in the 3D city; its guide adds the network step by step. v78: handsOn stages the server room unconfigured on the 2D map for real CLI reps. */
- const [placeUi,setPlaceUi]=useState<'open'|'folded'|'closed'>('open'),[placeHandsOn,setPlaceHandsOn]=useState(false),[bootcampOpen,setBootcampOpen]=useState(false),[bootcampUi,setBootcampUi]=useState<'open'|'folded'|'closed'>('open'),[bulkFor,setBulkFor]=useState<{hub?:string}|null>(null),[askOpen,setAskOpen]=useState(false);
+ const [placeUi,setPlaceUi]=useState<'open'|'folded'|'closed'>('open'),[placeHandsOn,setPlaceHandsOn]=useState(false),[bootcampOpen,setBootcampOpen]=useState(false),[bootcampUi,setBootcampUi]=useState<'open'|'folded'|'closed'>('open'),[liveImportTab,setLiveImportTab]=useState<'cli'|'json'|'collector'|null>(null),[bulkFor,setBulkFor]=useState<{hub?:string}|null>(null),[askOpen,setAskOpen]=useState(false);
  const refitIfUnmoved=()=>{const f=lastFit.current,c=camRef.current;if(!f||!(Math.abs(f.zoom-c.zoom)<.002&&Math.abs(f.x-c.x)<2&&Math.abs(f.y-c.y)<2))return;window.setTimeout(()=>fitRef.current(),120);};
  function startBootcampTrack(trackId:BootcampTrackId,moduleIdx=0){const spec=bootcampTrack(trackId);if(!spec)return;tidyNext.current=false;setBootcampOpen(false);setHowtoOpen(false);setLearnHost(null);setHowto(null);setGuide(null);setExState(null);replace(bootcampJumpTo(trackId,moduleIdx),moduleIdx===0?`${spec.title}: all 11 rack devices live & blank — start Module 1 in the bottom CLI.`:`${spec.title}: Modules 1–${moduleIdx} pre-configured as baseline — ready for Module ${moduleIdx+1}.`);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();stockLab.current=true;setBootcampUi('open');ensureNetView();setNet3d(false);setDiagramOn(false);window.setTimeout(()=>fitRef.current(),160);}
  function openPlace(id:PlaceId,handsOn=false){const p=placeSpec(id);if(!p)return;tidyNext.current=false;setHowtoOpen(false);setPlaceHandsOn(handsOn);const b0=handsOn?stageUnconfigured(id,startPlace(id),'core'):startPlace(id);replace(b0,handsOn?`${p.site.name}: server room staged unconfigured for hands-on CLI. Configure EDGE-1 and CORE-1 by hand, then load & tweak onto their twins.`:`${p.site.name}: the empty building. The guide builds the network step by step.${board.devices.length?' Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.':''}`);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();stockLab.current=true;setPlaceUi('open');if(handsOn){ensureNetView();setNet3d(false);setDiagramOn(false);window.setTimeout(()=>fitRef.current(),160);}else{setWorldIn3D(true);window.setTimeout(()=>onNavigate?.('world'),0);}}
@@ -3045,6 +3046,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    goWorkspace:to=>{if(to==='career'){setCareerOpen(true);onNavigate?.('career');}else onNavigate?.(to==='guided'?'exercises':to);},
    openProjects:()=>setProjectsOpen(true),
    openStart:()=>window.dispatchEvent(new CustomEvent('atlas:open-start')),
+   openLiveOps:tab=>{ensureNetView();setLiveImportTab(tab??'cli');},
   }),
   ...((()=>{const pd=pick?at(board,pick):undefined;if(!pd||noNetCfg(pd))return [];let qs:{label:string;cmd:string}[]=[];try{qs=quickCommands(cliFlavorOf(pd),pd);}catch{qs=[];}return qs.map(q=>({id:`q-${pd.id}-${q.label}`,group:`CLI on ${pd.name}`,label:`${q.label} — ${q.cmd}`,hint:'runs on the live board',run:()=>runCommands({device:pd.id,lines:[q.cmd]})}));})()),
   ...PLACES.map(p=>({id:`place-${p.id}`,group:'Actions',label:p.title,hint:p.blurb,run:()=>openPlace(p.id)})),{id:'a-many',group:'Actions',label:'Add many devices at once',hint:'cabled, in a VLAN, with addresses',run:()=>setBulkFor({})},{id:'a-ask',group:'Actions',label:'Ask: can this device reach that one?',hint:'yes or no, and the rule that stopped it',run:()=>setAskOpen(true)},
@@ -3086,8 +3088,9 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   {label:'File',items:[{label:'New workspace',run:()=>{setProjectId(undefined);setProjectName('My Network');setProjectNotes('');replace(blank(),'New empty workspace. Ctrl+Z brings back the previous one.','new');}},{label:'New project… (Project Studio)',run:()=>{dismissToolboxes('project');newProject();onNavigate?.('studio');}},'-',
    {label:'Save & recent projects…',shortcut:'Ctrl S',run:()=>setProjectsOpen(true)},
    {label:'Save to file (.atlas.json)',run:exportBoard},
-   {label:'Open project file (.atlas.json / .json)…',shortcut:'Ctrl O',run:()=>fileRef.current?.click()},'-',
-   {label:'Import',children:[{label:'Atlas project / layout (.atlas.json / .json)…',run:()=>fileRef.current?.click()},...interopItems('import')]},
+   {label:'Open project file (.atlas.json / .json)…',shortcut:'Ctrl O',run:()=>fileRef.current?.click()},
+   {label:'Live Ops: Discover & Map Network…',run:()=>setLiveImportTab('cli')},'-',
+   {label:'Import',children:[{label:'Live Ops: Discover & Map Network (CLI / Collector JSON)…',run:()=>setLiveImportTab('cli')},{label:'Atlas project / layout (.atlas.json / .json)…',run:()=>fileRef.current?.click()},...interopItems('import')]},
    {label:'Export',children:[{label:'Atlas project file (.atlas.json)',run:exportBoard},{label:'Project report (ZIP: CSV, configs, SVG)…',run:()=>setExportOpen(true)},
     ...(board.sites?.some(x=>x.kind==='datacenter')?[{label:'Data-center design package (ZIP)',run:()=>exportDesignPackage(false)},{label:'Data-center design package — open printable',run:()=>exportDesignPackage(true)}] as MenuItem[]:[]),...interopItems('export')]},
    '-',{label:'Load lab',children:labItems},{label:'Project details & export…',shortcut:'Ctrl E',run:()=>setExportOpen(true)},{label:'Report a bug / Feedback…',run:()=>setFeedbackOpen(true)},{label:'Settings…',run:()=>setSettingsOpen(true)},'-',{label:'Restore previous workspace',disabled:!undoBoard,run:undoDelete,title:'Brings back the workspace you had before the last load / clear / delete'}]},
@@ -3324,6 +3327,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   if(t.kind==='procedures'){openProcedures(t.procId);return;}
   if(t.kind==='builds'){ensureNetView();setLearnHost(null);setBootcampOpen(false);setHowtoOpen(true);return;}
   if(t.kind==='bootcamp'){ensureNetView();setLearnHost(null);setHowtoOpen(false);if(t.trackId){startBootcampTrack(t.trackId,t.moduleIdx??0);return;}setBootcampOpen(true);return;}
+  if(t.kind==='liveops'){ensureNetView();setLearnHost(null);setHowtoOpen(false);setBootcampOpen(false);setLiveImportTab(t.tab??'cli');return;}
   ensureNetView();
   if(t.kind==='exercise'){const ex=findEx(t.id);if(ex)startExercise(ex);return;}
   if(t.kind==='dayone'){openLadderItem({id:`dayone:${t.lessonId}`,kind:'dayone',ref:t.lessonId,title:t.title});return;}
@@ -4081,7 +4085,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
        {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const wt=wireDrag.type??wireType(f,wireDrag.from.port);const [fx,fy]=portCoords(f,wireDrag.from.port),h=heldCablePath(wt,[fx,fy],[wireDrag.x,wireDrag.y]);return <path className="wire-rubber held dnd-held" d={h.d} style={{stroke:h.color,strokeWidth:`${Math.max(3,h.width)}px`}}/>;})()}
       </svg>}
       {hoverSummary2d}{portTip}<span className={portTip?'tb-yield':undefined} style={{display:'contents'}}>{selToolbar}</span>{welcomeCard}{firstRunCoach}{ladderCard}{!typedHow&&!buildHow?checkEl:null}<PinnedPortCards board={board} rt={rt} onAction={portAction}/> {/* v40: the device action bar yields while a port card is open (QA40 P0); P pins a card */}
-      {teach&&!chassisOpen&&!focusCard&&!dndCoach&&!walk&&!firstRunCoach&&<TeachingToast key={teach.n} shift={guideOpen||plannerOpen||historyOpen||Boolean(osiOpen)} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}
+      {teach&&!board.liveOps&&!chassisOpen&&!focusCard&&!dndCoach&&!walk&&!firstRunCoach&&<TeachingToast key={teach.n} shift={guideOpen||plannerOpen||historyOpen||Boolean(osiOpen)} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}
       {freeCarry&&(()=>{const m=cableMech(freeCarry.type),tail=heldCablePath(freeCarry.type,[2,18],[-64,120],.25);return <div className={`dnd-carry-free cable-ghost${freeCarry.snapped?' is-snapped':''}`} style={{left:freeCarry.x,top:freeCarry.y}} aria-hidden="true">
         <svg className="dnd-carry-tail" width="120" height="140" viewBox="-80 0 120 140"><path d={tail.d} style={{stroke:m.color,strokeWidth:`${Math.max(2.6,tail.width)}px`}}/></svg>
         <div className="dnd-carry-headonly"><ConnectorHead family={m.connector} color={m.color} scale={1.15} seated={Boolean(freeCarry.snapped)}/></div><span className="dnd-carry-chip">{freeCarry.snapped&&freeCarry.snapLabel?`${freeCarry.snapLabel} · Fits`:CABLE_TYPES[freeCarry.type].label}</span></div>;})()}
@@ -4161,7 +4165,15 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     {!howto&&!missionRef&&buildHow&&buildGuide&&!chassisOpen&&!careerOpen&&!failOpen&&!procOpen&&!walk&&<GuidePanel2 fit={{onModule:(end,type,peer)=>openPicker({end,type,peer}),onCable:takeCable}} collapseSignal={guideCollapse} extra={checkEl} key={buildHow.id} label={(progress as CareerProgress).career?.current?'Career level':'Build guide'} howTo={buildHow} board={board} level={level} onBoard={(nb,m)=>update(nb,m)} onClose={()=>setGuide(null)} hosts={guideHosts} openCli={guideOpenCli}
       runCheck={st=>{const i=Number(st.id.slice(1)),bs=buildGuide.steps[i];return bs&&isVerifyStep(bs)?runVerify(board,bs,i,rt):undefined;}}
       resetToken={buildGuide} onScore={sc=>{guideAssist.current={assistedSteps:sc.assistedSteps,totalSteps:sc.totalSteps,verified:sc.verified};}}/>}
-    {(guideOpen&&exState||guideHidden||howto||buildGuide||Boolean(board.bootcamp&&bootcampUi!=='closed'))?null:guide /* v38 QA P1-8: one guide at a time — the live card yields to an open guide or bootcamp panel */}
+    {(guideOpen&&exState||guideHidden||howto||buildGuide||Boolean(board.bootcamp&&bootcampUi!=='closed')||Boolean(board.liveOps))?null:guide /* v38 QA P1-8 + v84: suppress learning guide card in Live Ops mode */}
+    {board.liveOps&&!missionRef&&!howto&&!howtoOpen&&!bootcampOpen&&!learnHost&&!buildGuide&&!chassisOpen&&<div className="lo-ops-bar" role="region" aria-label="Live Ops status">
+     <span className="lo-ops-pill">Live Ops</span>
+     <strong>{board.liveOps.siteName}</strong>
+     <span className="lo-ops-meta">{board.devices.length} devices · {board.cables.length} links · Read-Only Twin</span>
+     <button type="button" className="lo-ops-btn" onClick={()=>setLiveImportTab('cli')}>Re-import</button>
+     <button type="button" className="lo-ops-btn" onClick={()=>setLiveImportTab('collector')}>Collector</button>
+     <button type="button" className="lo-ops-btn" onClick={()=>{const {liveOps:_,...rest}=board;update(rest,'Exited Live Ops mode (your mapped topology is kept).');}}>Exit Live Ops</button>
+    </div>}
     {guideOpen&&!exState?.fresh&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onApplyBoard={(nb,msg)=>update(nb,msg)} onTask={setExTask} onProgress={recordProgress} checkYourself={ex=>examItemsForExercise(ex).length} onCheckYourself={ex=>{requestExamFocus({topics:[],itemIds:examItemsForExercise(ex),label:`After the exercise: ${ex.title}`});onNavigate?.('exams');}} in3D={!show2D} onShow3D={tk=>{const again=!show2D&&exTask?.id===tk.id&&!exZoom;setExZoom(again);setExTask(tk);if(view==='network')setNet3d(true);else setThree(true);note(again?`3D close-up: ${tk.title} (click again to frame the whole device)`:`3D: ${tk.title} — click Focus in 3D again for a close-up`);}} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
     {trafficOpen&&!chassisOpen&&<TrafficPanel board={board} flows={flows} setFlows={setFlows} running={trafficOn} setRunning={on=>{setTrafficOn(on);note(on?'Traffic running: cables show load (green → red) and every port counter reflects it.':'Traffic stopped.');}} result={traffic} onClose={()=>setTrafficOpen(false)} onShowPath={c=>setHighlight(c)}/>}
     {inspectId&&at(board,inspectId)&&<InspectPanel board={board} device={at(board,inspectId)!} rt={rt} onClose={()=>setInspectId('')}/>}
@@ -4198,6 +4210,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
     <Presence show={Boolean(howtoOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}<HowToLibrary onStart={(id,mode,vendor)=>startHowTo(id,mode,vendor)} onStartPlace={(id,handsOn)=>openPlace(id,handsOn)} onStartDc={mode=>startDcGuide(mode)} onClose={()=>setHowtoOpen(false)}/></div></Presence>
     <Presence show={Boolean(bootcampOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}<BootcampLobby activeBootcamp={board.bootcamp} onResume={()=>{setBootcampOpen(false);setBootcampUi('open');refitIfUnmoved();}} onStart={(trackId,modIdx)=>startBootcampTrack(trackId,modIdx)} onClose={()=>setBootcampOpen(false)}/></div></Presence>
+    {liveImportTab&&<LiveImportDialog initialTab={liveImportTab} onClose={()=>setLiveImportTab(null)} onApply={(nextBoard,msg)=>{setLiveImportTab(null);setHowtoOpen(false);setBootcampOpen(false);setLearnHost(null);setHowto(null);setGuide(null);setExState(null);replace(nextBoard,msg);setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();ensureNetView();setNet3d(false);setDiagramOn(false);window.setTimeout(()=>fitRef.current(),160);}}/>}
     <Presence show={Boolean(learnHost&&!chassisOpen)}><div className={`path-host career-host learn-host-wrap${learnHost==='academy'||learnHost==='handbook'||learnHost==='drills'||learnHost==='coach'?' academy-host':''}${learnHost==='handbook'?' handbook-host':''} sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}
      {learnHost==='path'?<>{academyStrip}<LearnPath progress={progress as LearnProgress} onOpen={openLadderItem} onDrills={()=>setLearnHost('drills')} onCcna={()=>setLearnHost('coach','ccna')} onClose={()=>setLearnHost(null)}/></>
      :learnHost==='drills'?<DrillStudio key={drillEntry.run} initialDeck={drillEntry.deck} onClose={()=>setLearnHost(null)} onOpenLab={(lab:DrillLabLink)=>{if(lab.kind==='protolab'){setLearnHost('protolab',lab.ref);return;}if(lab.kind==='academy'){setLearnHost('academy');return;}openLadderItem({id:`${lab.kind}:${lab.ref}`,kind:lab.kind,ref:lab.ref,title:lab.label});}}/>

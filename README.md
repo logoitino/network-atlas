@@ -2,6 +2,18 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v84 — Live Ops: Auvik-Style Network Discovery & Auto-Map (Dec 31, 2026)
+
+Ian: "i want this application to be like auvik where it can map a network by allowing auvik to gain access… build a good relation between our new auvik side of the platform which uses the network builder tool but may need separation from the whole learning side of things."
+
+- **Clean Operations vs. Learning Separation (`File ▸ Live Ops: Discover & Map Network…`, `File ▸ Import ▸ Live Ops…`, and `⌘K` `Live Ops` group — never mixed into `Learn ▾`):**
+  - Discovered real networks tag the workspace with `board.liveOps` (persisted across reload, `.atlas.json` save/open, and `Ctrl+Z` undo), activating a calm **Live Ops status bar** (`LIVE OPS · <Site> · N devices · M links · Read-Only Twin`, with **Re-import**, **Collector**, and **Exit Live Ops**) while suppressing learning guides/banners so engineers get an uncluttered Operations view powered by Network Builder's 2D/3D map, Data Center rack elevation, and bottom vendor CLI dock.
+- **Multi-Vendor Live Discovery & Auto-Map Engine (`src/import/liveDiscovery.ts`):**
+  - Parses real **Cisco IOS/IOS-XE/NX-OS**, **Arista EOS**, **Juniper Junos**, and **HPE Aruba AOS-CX** CLI outputs (`show cdp/lldp neighbors detail`, `show version`, `show vlan brief`, `show ip interface brief`, `show running-config`, Junos `set` lines) **AND** `network-atlas-collector-v1` JSON snapshots—plus 1-click sample office & multi-vendor campus captures.
+  - Deduplicates bidirectional LLDP/CDP links, materializes neighbor-only devices, maps models onto Network Atlas's real hardware catalog, auto-places devices in clean **Edge/FW → Core → Access → AP/Server** tiers, and builds a 100% valid, immediately simulatable digital-twin `Board`.
+- **Standalone Strictly Read-Only `atlas-collector.py` (`src/import/collectorScript.ts`):**
+  - Downloadable or copyable directly from Tab 3 (`Get Atlas Collector (Read-Only)`): runs on a laptop or jumpbox *inside* an authorized lab/client network (never from the browser), requires `--confirm-authorized`, supports read-only **SNMPv2c** (`snmpwalk` over `LLDP-MIB`, `CISCO-CDP-MIB`, `IP-MIB`) and read-only **SSH `show`** collection, and writes `discovered-network.atlas-collector.json` to drop straight into Network Atlas.
+
 ## v83 — Visual Lab: Interactive Frame, Topology & Config Studio (Dec 30, 2026)
 
 Ian shared an animated visual explainer (`Video 1.mp4`: "Access vs Trunk vs Native VLAN — where does the VLAN tag go?") showing an animated topology synchronized with a live expanding Ethernet frame strip and a live line-highlighted switch configuration window.

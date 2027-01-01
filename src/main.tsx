@@ -238,6 +238,7 @@ function Workspace(){
   goWorkspace:to=>{ensureOnboarded();toPage(to);},
   openProjects:()=>openProjects(),
   openStart:()=>openStart(),
+  openLiveOps:tab=>{ensureOnboarded();requestLearnScreen({kind:'liveops',tab});toNetwork();},
  }),[page,route,start,onBuilder,ob.experience]); // eslint-disable-line react-hooks/exhaustive-deps
  function handleLaunchHit(hit:QuickSearchHit){
   const a=hit.action;
