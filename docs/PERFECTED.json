@@ -1318,6 +1318,115 @@
    "limits": [
     "powerW max and fans approx"
    ]
+  },
+  "modules:c8300-2n2s-4t2x": {
+   "status": "perfected",
+   "date": "2027-01-01",
+   "commit": "a615e03841f485b5bd90b3e2cf518a64b77a5baa",
+   "fingerprint": "faff8edb421561c1",
+   "checker": "GO on a615e03 (independent checker: scope/facts/fit/works/old-saves/proof + old-saves attack, 2804/2804 unit, day15 browser 33 shots zero errors)",
+   "checks": [
+    "scope",
+    "facts",
+    "fit",
+    "works",
+    "old-saves",
+    "proof"
+   ],
+   "limits": [
+    "nim-2t",
+    "nim-4t confidence approx (datasheet cited)"
+   ]
+  },
+  "modules:c9200-48p": {
+   "status": "perfected",
+   "date": "2027-01-01",
+   "commit": "a615e03841f485b5bd90b3e2cf518a64b77a5baa",
+   "fingerprint": "080924bd3f2b3ec2",
+   "checker": "GO on a615e03 (independent checker: scope/facts/fit/works/old-saves/proof + old-saves attack, 2804/2804 unit, day15 browser 33 shots zero errors)",
+   "checks": [
+    "scope",
+    "facts",
+    "fit",
+    "works",
+    "old-saves",
+    "proof"
+   ]
+  },
+  "modules:c9300-48p": {
+   "status": "perfected",
+   "date": "2027-01-01",
+   "commit": "a615e03841f485b5bd90b3e2cf518a64b77a5baa",
+   "fingerprint": "075549b57d95a633",
+   "checker": "GO on a615e03 (independent checker: scope/facts/fit/works/old-saves/proof + old-saves attack, 2804/2804 unit, day15 browser 33 shots zero errors)",
+   "checks": [
+    "scope",
+    "facts",
+    "fit",
+    "works",
+    "old-saves",
+    "proof"
+   ]
+  },
+  "modules:c9300x-48hx": {
+   "status": "perfected",
+   "date": "2027-01-01",
+   "commit": "a615e03841f485b5bd90b3e2cf518a64b77a5baa",
+   "fingerprint": "910871aae2059346",
+   "checker": "GO on a615e03 (independent checker: scope/facts/fit/works/old-saves/proof + old-saves attack, 2804/2804 unit, day15 browser 33 shots zero errors)",
+   "checks": [
+    "scope",
+    "facts",
+    "fit",
+    "works",
+    "old-saves",
+    "proof"
+   ]
+  },
+  "modules:ex4300-48p": {
+   "status": "perfected",
+   "date": "2027-01-01",
+   "commit": "a615e03841f485b5bd90b3e2cf518a64b77a5baa",
+   "fingerprint": "d87a0cb10cdb05e5",
+   "checker": "GO on a615e03 (independent checker: scope/facts/fit/works/old-saves/proof + old-saves attack, 2804/2804 unit, day15 browser 33 shots zero errors)",
+   "checks": [
+    "scope",
+    "facts",
+    "fit",
+    "works",
+    "old-saves",
+    "proof"
+   ],
+   "limits": [
+    "EX-UM-BLANK cover PID illustrative",
+    "card weights estimated"
+   ]
+  },
+  "modules:ex4400-48p": {
+   "status": "perfected",
+   "date": "2027-01-01",
+   "commit": "a615e03841f485b5bd90b3e2cf518a64b77a5baa",
+   "fingerprint": "3b6ff8da7da78aae",
+   "checker": "GO on a615e03 (independent checker: scope/facts/fit/works/old-saves/proof + old-saves attack, 2804/2804 unit, day15 browser 33 shots zero errors)",
+   "checks": [
+    "scope",
+    "facts",
+    "fit",
+    "works",
+    "old-saves",
+    "proof"
+   ],
+   "limits": [
+    "EX4400-EM-BLANK cover PID illustrative",
+    "card weights estimated"
+   ]
+  },
+  "modules:srx1500": {
+   "status": "open",
+   "date": "2027-01-01",
+   "open": [
+    "works: neither Mini-PIM slot seats a module — both are drawn but noted not separately cableable (src/specs/siteHardware.ts); the SRX1500 datasheet Mini-PIM families (T1/E1, VDSL2, SFP, LTE) all need WAN-circuit simulation the lab does not model (docs/MODULE-SCOPE.md)"
+   ]
   }
  }
 }
