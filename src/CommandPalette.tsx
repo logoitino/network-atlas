@@ -24,7 +24,7 @@ const RECENT='atlas.palette.recent';
 const recentIds=():string[]=>{try{return JSON.parse(localStorage.getItem(RECENT)??'[]');}catch{return [];}};
 const remember=(id:string)=>{try{localStorage.setItem(RECENT,JSON.stringify([id,...recentIds().filter(x=>x!==id)].slice(0,8)));}catch{/* */}};
 
-export function CommandPalette({items,onClose,initial}:{items:PaletteItem[];onClose:()=>void;/** start with this query (Learn ▸ Guide me… opens on "Mission: ") */initial?:string}){
+export function CommandPalette({items,onClose,initial}:{items:PaletteItem[];onClose:()=>void;/** start with this query (Labs ▸ Guide me… opens on "Mission: ") */initial?:string}){
  const [q,setQ]=useState(initial??''),[scope,setScope]=useState<Scope>('all'),[sel,setSel]=useState(0),input=useRef<HTMLInputElement>(null),list=useRef<HTMLUListElement>(null);
  const scopedItems=useMemo(()=>scope==='all'?items:items.filter(i=>inScope(scope,i.group)),[items,scope]);
  const shown=useMemo(()=>{

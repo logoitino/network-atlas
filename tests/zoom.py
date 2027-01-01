@@ -87,7 +87,7 @@ def main():
         assert tf() == '', 'transform left behind after pan+wheel'
 
         # 7. the rack elevation (GB300 pod): far-tier silhouettes at fit, culled detail when zoomed in, one commit per zoom
-        L.menu('View', 'Data Center'); pg.wait_for_timeout(800); L.load('GB300 AI pod · 144 GPUs'); pg.wait_for_timeout(2500)
+        pg.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Data Center', exact=True).click(); pg.wait_for_timeout(800); L.load('GB300 AI pod · 144 GPUs'); pg.wait_for_timeout(2500)
         n_fit = pg.evaluate("document.querySelectorAll('svg.builder-diagram *').length")
         bb = pg.locator('svg.builder-diagram').bounding_box(); pg.mouse.move(bb['x'] + bb['width'] * .3, bb['y'] + bb['height'] * .5)
         pg.evaluate('window.__z.start()')

@@ -432,13 +432,13 @@ export function reflect(p:AcademyProgress,missionId:string,milestoneId:string,mi
 
 // ------------------------------------------------------------------------------------------------ catalog for UX (⌘K, start screen)
 const SCALE_OF:Record<string,string>={'capstone':'enterprise','dc-evpn':'datacenter','dual-isp-campus':'campus','bgp-te':'branch','mpls-l3vpn':'branch','dot1x-nac':'campus','multicast-video':'campus','ai-pod':'ai-pod','campus':'campus'};
-/** Missions for the palette ("Mission: …") and Learn ▸ "Guide me through a difficult setup…". */
+/** Missions for the palette ("Mission: …") and Labs ▸ "Guide me through a difficult setup…". */
 /** Milestone count for one mission (and vendor): plans that mission's network on first use, then cached with its defs. */
 export const missionCount=(id:string,vendor?:string)=>{const m=mission(id);if(!m)return 0;return missionDefs(m,vendor&&vendor!=='cisco'?vendor as HowToVendor:undefined).length;};
 export type MissionCard={id:string;title:string;scale:string;difficulty:Mission['level'];summary:string;minutes:number;vendors:{id:string;label:string}[];planned:boolean;
  /** milestone count — lazy: reading it plans that mission's network once (cached); listing missions never does */readonly milestones:number};
 let CARDS:MissionCard[]|undefined;
-/** Missions for the palette ("Mission: …") and Learn ▸ "Guide me through a difficult setup…". Static: nothing is planned until
+/** Missions for the palette ("Mission: …") and Labs ▸ "Guide me through a difficult setup…". Static: nothing is planned until
     a caller reads a card's `milestones`, which computes that one mission's count on demand and caches it. */
 export const missions=():MissionCard[]=>CARDS??=MISSIONS.map(m=>{let n:number|undefined;
  return {id:m.id,title:m.title,scale:m.id==='capstone'?'enterprise':SCALE_OF[m.scenario]??'campus',difficulty:m.level,summary:m.summary,minutes:m.minutes,

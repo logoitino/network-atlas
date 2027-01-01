@@ -34,12 +34,11 @@ const LINK_COLOR:Record<string,string>={
 const reducedMotion=()=>{try{return typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;}catch{return false;}};
 
 type Props={
- onBack:()=>void;
  onOpenBootcamp?:(trackId:'cisco-ccna',moduleIdx:number)=>void;
 };
 
 /** v83: Visual Lab (#visuals) — Interactive Synchronized Topology + Expanding Frame Inspector + Live Vendor Config Studio. */
-export function VisualLab({onBack,onOpenBootcamp}:Props){
+export function VisualLab({onOpenBootcamp}:Props){
  const [topicId,setTopicId]=useState<VisualTopicId>(()=>consumeVisualTopic());
  const topic=useMemo(()=>visualTopicById(topicId),[topicId]);
  const [modeId,setModeId]=useState<string>(topic.modes[0].id);
@@ -159,7 +158,6 @@ export function VisualLab({onBack,onOpenBootcamp}:Props){
     {topic.practice?.kind==='bootcamp'&&onOpenBootcamp&&<button type="button" className="vl-btn primary" onClick={()=>onOpenBootcamp(topic.practice!.trackId,topic.practice!.moduleIdx)}>
      {topic.practice.label} →
     </button>}
-    <button type="button" className="vl-btn" onClick={onBack}>← Network Builder</button>
    </div>
   </header>
 

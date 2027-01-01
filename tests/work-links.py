@@ -81,7 +81,7 @@ with sync_playwright() as p:
     pg.get_by_role('button', name='Close inspector').click(); pg.wait_for_timeout(300)
     expect(pg.locator('.work-link')).to_have_count(0)
     # Learn ▸ Take the guided tour; its library step sits beside the left library, not over it
-    L.menu('Learn', 'Take the guided tour')
+    L.menu('Help', 'Take the guided tour')
     tour = pg.get_by_role('dialog', name='Guided tour'); expect(tour).to_be_visible()
     pg.get_by_role('button', name='Next', exact=False).click(); pg.wait_for_timeout(200)
     card = rect(pg, '.tour-card'); t = rect(pg, 'section.device-tray')

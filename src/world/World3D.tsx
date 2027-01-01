@@ -736,7 +736,7 @@ void 0;
    {!empty&&zs.level==='city'&&<div className="w3d-addbar" role="group" aria-label="City actions">
     <select aria-label="New building kind" value={addKind} onChange={e=>setAddKind(e.target.value as SiteKind)}>{(Object.keys(SITE_STYLE) as SiteKind[]).map(k=><option key={k} value={k}>{SITE_STYLE[k].label}</option>)}</select>
     <button onClick={()=>addFirst(addKind)} title="Add a building to the 3D city">+ Site</button>
-    {unassigned>0&&<button onClick={()=>{const b=autoAssignSites(p.board);p.onChange(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);setTimeout(()=>fit.current?.(),60);}} title="Group unassigned devices into buildings">Auto-assign ({unassigned})</button>}
+    {unassigned>0&&!empty&&<button onClick={()=>{const b=autoAssignSites(p.board);p.onChange(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);setTimeout(()=>fit.current?.(),60);}} title="Group unassigned devices into buildings">Auto-assign ({unassigned})</button>}
     {target&&<button className="wv-danger" onClick={()=>{p.onChange(deleteSite(p.board,target.id),`Deleted site ${target.name} (devices kept unassigned)`);api.current?.setSel(undefined);}} title="Delete selected building (devices stay on the board)">Delete</button>}
    </div>}
    {p.onOpenTool&&<div className="w3d-tools-pop" ref={toolsPopRef}>

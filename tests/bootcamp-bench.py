@@ -156,7 +156,7 @@ with sync_playwright() as p:
     pctx = b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, reduced_motion='reduce')
     ph = pctx.new_page(); LP = Lab(ph); ph.set_default_timeout(12000)
     ph.locator('.menu-burger').click()
-    LP.menu('Learn', 'Live Bootcamp Bench — CCNA, Arista, Juniper, Aruba…')
+    LP.learn('Live Bootcamp')
     expect(ph.get_by_role('region', name='Live Bootcamp Bench')).to_be_visible()
     assert LP.no_hscroll(), 'phone horizontal scroll in BootcampLobby'
     ph.get_by_role('button', name='Start Cisco CCNA 200-301 Live Bootcamp').click()

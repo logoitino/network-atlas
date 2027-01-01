@@ -19,7 +19,7 @@ def main():
         b = p.chromium.launch(executable_path=CHROME, args=['--no-sandbox'])
         pg = b.new_page(viewport={'width': 1440, 'height': 900}); L = Lab(pg); pg.set_default_timeout(8000)
         pg.evaluate("localStorage.removeItem('atlas-guide-pos')")
-        L.menu('Learn', 'How-to guides…'); pg.wait_for_timeout(600)
+        L.learn('Real-world builds'); pg.wait_for_timeout(600)
         pg.locator('article, .howto-card').filter(has_text='Small office').first.get_by_role('button', name='Start').first.click(); pg.wait_for_timeout(2200)
         g = pg.locator('aside.guide2'); expect(g).to_be_visible()
         gb = g.bounding_box(); assert abs(gb['x'] + gb['width'] - 1440) < 3 and gb['height'] > 700, gb  # docked on the right

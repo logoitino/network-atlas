@@ -31,19 +31,20 @@ test('v69: TOP_BAR_WORKSPACES puts Network Builder first and moves Plans inside 
  assert.equal(isWorkspaceActive('network','network'),true);
 });
 
-test('v69: LEARN_SECTIONS organizes all 19 learning items into 4 progressive stages without losing any menu label',()=>{
+test('v69: LEARN_SECTIONS is the one list of what there is to study: 4 stages, each thing once, no places, settings or feedback',()=>{
  assert.equal(LEARN_SECTIONS.length,4);
  assert.deepEqual(LEARN_SECTIONS.map(s=>s.stage),[
   '01 · Start & Guided Path',
   '02 · Hands-On Labs & Practice',
-  '03 · Memorize & Reference',
-  '04 · Certify & Settings',
+  '03 · See & Compare',
+  '04 · Remember & Look Up',
  ]);
  const labels=LEARN_SECTIONS.flatMap(s=>s.items.map(i=>i.label));
- assert.equal(labels.length,19);
- for(const must of ['Visual Lab — Access/Trunk, NAT, STP, HSRP, ACL','Live Bootcamp Bench — CCNA, Arista, Juniper, Aruba','Learning path (Day one → Expert)','Career path','Real-world builds — Bank, Airport, SD-WAN…','Guided exercises','Troubleshooting Academy — fix real tickets','Protocol Lab — which protocol and why?','Skill drills — unlimited repetition','Memory Arcade — mnemonics & recall games','Field Handbook — tips from home to data center','CCNA 200-301 Study Plan (Labs + Pop Quizzes)','Certification Exam Center (CCNA, CCNP & Arista)']){
+ assert.equal(labels.length,16);assert.equal(new Set(labels).size,16);
+ for(const must of ['Visual Lab — Access/Trunk, NAT, STP, HSRP, ACL','Live Bootcamp Bench — CCNA, Arista, Juniper, Aruba','Learning path (Day one → Expert)','Career path','Real-world builds & how-to guides — Bank, Airport, SD-WAN…','Guided exercises','Troubleshooting Academy — fix real tickets','Protocol Lab — which protocol and why?','Skill drills — unlimited repetition','Memory Arcade — mnemonics & recall games','Field Handbook — tips from home to data center','CCNA 200-301 Study Plan (Labs + Pop Quizzes)']){
   assert.ok(labels.includes(must),`Learn menu must preserve "${must}"`);
  }
+ assert.ok(!LEARN_SECTIONS.some(s=>s.items.some(i=>i.kind==='page'&&TOP_BAR_WORKSPACES.includes(i.page))),'a top-bar tab is not repeated in Learn');
 });
 
 test('v69: pickTuckedPanel remembers open Build workflow, CLI/Inspector, and learning drawers without cancelling state',()=>{

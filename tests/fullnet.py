@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright, expect
 ART = Path(os.environ.get('ATLAS_QA_DIR', '/tmp/atlas/qa/v49')); ART.mkdir(parents=True, exist_ok=True)
 with sync_playwright() as p:
     b = launch(p); ctx = b.new_context(viewport={'width': 1440, 'height': 900}); pg = ctx.new_page(); L = Lab(pg); pg.set_default_timeout(15000)
-    L.menu('Learn', 'Build a complete network… (Guided / Hints / Solo)'); pg.wait_for_timeout(2500)
+    L.menu('Labs', 'Build a complete network… (Guided / Hints / Solo)'); pg.wait_for_timeout(2500)
     mh = pg.get_by_role('complementary', name='Mission guide'); expect(mh).to_be_visible(); expect(mh).to_contain_text('Build a complete network')
     lv = mh.get_by_role('radiogroup', name='How much help')
     vp = mh.get_by_role('group', name='Vendor'); assert vp.count() and vp.get_by_label('Build it with').count() + vp.get_by_role('button').count() >= 1

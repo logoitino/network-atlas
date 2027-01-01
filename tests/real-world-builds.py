@@ -19,7 +19,7 @@ with sync_playwright() as p:
     ctx = b.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce')
     pg = ctx.new_page(); L = Lab(pg); pg.set_default_timeout(12000)
     pg.get_by_role('button', name='Learn ▾').click()
-    pg.get_by_role('menuitem', name='Real-world builds — Bank, Airport, SD-WAN…').click()
+    pg.get_by_role('menuitem', name='Real-world builds & how-to guides — Bank, Airport, SD-WAN…').click()
     lib = pg.get_by_role('region', name='How-to guides')
     expect(lib).to_be_visible()
     assert 'Build a network for a bank' in lib.inner_text()
@@ -140,7 +140,7 @@ with sync_playwright() as p:
 
     # 5. Open SD-WAN branch How-To guide, switch to BR1-FW and run section 1 (enable secret) then section 2 cleanly
     pg.get_by_role('button', name='Learn ▾').click()
-    pg.get_by_role('menuitem', name='Real-world builds — Bank, Airport, SD-WAN…').click()
+    pg.get_by_role('menuitem', name='Real-world builds & how-to guides — Bank, Airport, SD-WAN…').click()
     expect(lib).to_be_visible()
     lib.get_by_role('button', name='Start Branch with dual ISPs (SD-WAN pattern)').click()
     g2 = pg.locator('aside.guide2')
@@ -160,7 +160,7 @@ with sync_playwright() as p:
 
     # 5b. Open the brand-new 4-Site Remote WAN Ring from Real-world builds, verify it is featured, configure SITEA-RTR, then Load & tweak onto SITEB-RTR!
     pg.get_by_role('button', name='Learn ▾').click()
-    pg.get_by_role('menuitem', name='Real-world builds — Bank, Airport, SD-WAN…').click()
+    pg.get_by_role('menuitem', name='Real-world builds & how-to guides — Bank, Airport, SD-WAN…').click()
     expect(lib).to_be_visible()
     assert '4-Site Remote WAN Ring' in lib.inner_text()
     lib.get_by_role('button', name='Start 4-Site Remote WAN Ring (OSPF failover)').click()
@@ -194,7 +194,7 @@ with sync_playwright() as p:
     pctx = b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, reduced_motion='reduce')
     ph = pctx.new_page(); LP = Lab(ph); ph.set_default_timeout(12000)
     ph.locator('.menu-burger').click()
-    LP.menu('Learn', 'How-to guides…')
+    LP.learn('Real-world builds')
     expect(ph.get_by_role('region', name='How-to guides')).to_be_visible()
     assert LP.no_hscroll(), 'phone horizontal scroll in Real-world builds'
     ph.get_by_role('button', name='Build Downtown bank from scratch').click()

@@ -4,7 +4,7 @@
    (failing hop red); Type it / Do it for me / Re-check; "Blocked on purpose?" answers; and learn's success card. */
 import {rankWalk,isOobCable,explainedBy} from './rank';
 import {rootCauses} from '../../net/mission';
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import type {Board} from '../../board';
 import type {NetRuntime} from '../../net/types';
 import {expectations,startFixWalk,recheckFixWalk,fixWalkSuccess,renderFix,faultWhy,layerNum,GOAL_KINDS,goalFromForm,goalLabel,intendedBlock,notIntended,type FixWalk,type Goal,type Fault,type Diagnosis} from '../../learn/guidedFix';
@@ -14,7 +14,7 @@ type Level='beginner'|'intermediate'|'expert';
 export type CheckHost={onShow:(d:Diagnosis,f?:Fault)=>void;onClearShow:()=>void;onTypeIt:(device:string,lines:string[])=>void;onDoIt:(b:Board,msg:string)=>void;onGoals:(g:{goal:Goal;label:string}[]|undefined)=>void};
 type Own={goal:Goal;label:string};
 
-export function CheckPanel({board,rt,level,host,compact,onClose,runToken}:{board:Board;rt?:NetRuntime;level:Level;host:CheckHost;compact?:boolean;onClose?:()=>void;/** bump to re-run (keyboard / toolbar) */runToken?:number}){
+export function CheckPanel({board,rt,level,host,compact,onClose,runToken,tab='setup',onTab,health,healthCount}:{/** v85: the health check is this panel's second tab */tab?:'setup'|'health';onTab?:(t:'setup'|'health')=>void;health?:ReactNode;healthCount?:number;board:Board;rt?:NetRuntime;level:Level;host:CheckHost;compact?:boolean;onClose?:()=>void;/** bump to re-run (keyboard / toolbar) */runToken?:number}){
  const lv=level==='intermediate'?'expert':level; // learn's explanations come in two depths
  /* v41 QA: on a phone the panel is a bottom sheet that opens in "peek" — the score and the first cause — and expands on tap */
  const phone=typeof window!=='undefined'&&window.matchMedia?.('(max-width: 600px)').matches&&!compact;
@@ -41,8 +41,10 @@ export function CheckPanel({board,rt,level,host,compact,onClose,runToken}:{board
   <header className="ck-head"><strong>Check my setup</strong>
    {walk&&<span className={`ck-score ${failing.length?'bad':'ok'}`}>{failing.length?`${failing.length} of ${res.length} failing`:`${res.length-held.length} of ${res.length} working`}</span>}
    <span className="ck-spacer"/>
-   <button type="button" onClick={()=>{if(walk){const w=recheckFixWalk(walk,board,rt);setWalk(w);setOpen(w.current?.goalIdx);}else run();}} aria-label="Re-check everything">Re-check</button>
+   {!(health&&tab==='health')&&<button type="button" onClick={()=>{if(walk){const w=recheckFixWalk(walk,board,rt);setWalk(w);setOpen(w.current?.goalIdx);}else run();}} aria-label="Re-check everything">Re-check</button>}
    {onClose&&<button type="button" className="ck-x" aria-label="Close Check" onClick={onClose}>×</button>}</header>
+  {health&&onTab&&<div className="ck-tabs" role="tablist" aria-label="Check my setup"><button type="button" role="tab" aria-selected={tab==='setup'} onClick={()=>onTab('setup')}>What works</button><button type="button" role="tab" aria-selected={tab==='health'} onClick={()=>{setPeek(false);onTab('health');}}>Health{healthCount?` (${healthCount})`:''}</button></div>}
+  {health&&tab==='health'?<div className="ck-health" role="tabpanel" aria-label="Health">{health}</div>:<>
   {phone&&peek&&<button type="button" className="ck-peek" onClick={()=>setPeek(false)}>{cur?<><span className="ck-first">First cause</span><b>{cur.faults[0]?.title??cur.label}</b><small>{cur.label} · tap for the fix</small></>:walk?<b>{failing.length?`${failing.length} failing`:'Everything you expect works'}</b>:<b>Checking…</b>}</button>}
   <p className="ck-sub">{own.length?`Checking your ${own.length} expectation${own.length===1?'':'s'}, then what this network is usually expected to do.`:'Checking what this network is usually expected to do.'} <button type="button" className="ck-link" aria-expanded={builder} onClick={()=>setBuilder(b=>!b)}>{builder?'Hide':'I expect…'}</button></p>
   {builder&&<GoalBuilder board={board} own={own} onAdd={g=>setGoals([...own,g])} onRemove={i=>{const gs=[...own];gs.splice(i,1);setGoals(gs.length?gs:undefined);}}/>}
@@ -73,6 +75,7 @@ export function CheckPanel({board,rt,level,host,compact,onClose,runToken}:{board
        <button type="button" onClick={()=>{const k=intendedBlock(r.goal);if(k)setGoals([...own,{goal:k.goal,label:goalLabel(board,k.goal)}]);}}>Yes, intended</button>
        <button type="button" onClick={()=>{const w=notIntended(walk,i,board,rt);setWalk(w);setOpen(w.current?.goalIdx);}}>No, it should work</button></span></li>)}</ul></div>}
    </>}
+  </>}
  </section>;
 }
 

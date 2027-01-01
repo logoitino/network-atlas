@@ -1,0 +1,5 @@
+/* v85: the same thing is not said or offered twice */
+/* the lit tab and the trail already name the screen: the heading stays for screen readers */
+.lab-stage.workflow-stage .v31-hud .hud-title h1{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* the 01–04 steps open the same panel as Show tools, which stands in only where the steps are not drawn */
+@media (min-width:1181px){.v31-hud:has(.hud-stepper) .tools-open{display:none}}

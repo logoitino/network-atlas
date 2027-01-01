@@ -64,14 +64,14 @@ def main():
         cp.get_by_role('button', name=re.compile('^Remove:')).click(); pg.wait_for_timeout(1200); assert not L.board().get('goals')
         cp.get_by_role('button', name='Close Check').click()
         # inside a guide, the results sit in the guide panel
-        L.menu('Learn', 'How-to guides…'); pg.get_by_role('button', name=re.compile('^Start Small office')).first.click(); pg.wait_for_timeout(1500)
+        L.learn('Real-world builds'); pg.get_by_role('button', name=re.compile('^Start Small office')).first.click(); pg.wait_for_timeout(1500)
         pg.locator('body').click(position={'x': 300, 'y': 700}); pg.keyboard.press('Alt+c'); pg.wait_for_timeout(1200)
         expect(pg.locator('aside.guide2 .check-panel.compact')).to_be_visible()
         # "Do the rest for me" says which real-gear steps are left
         g2 = pg.locator('aside.guide2'); g2.get_by_role('button', name='Guide options').click(); g2.get_by_role('menuitem', name='Do the rest for me').click()
         expect(L.status).to_contain_text('On real gear', timeout=20000)
         # v41 QA: a failed step the engine can't diagnose (Labeling) still explains why it failed; hosts have a shell entry
-        L.menu('Learn', 'How-to guides…'); pg.get_by_role('button', name=re.compile('^Start Small office')).first.click(); pg.wait_for_timeout(1500)
+        L.learn('Real-world builds'); pg.get_by_role('button', name=re.compile('^Start Small office')).first.click(); pg.wait_for_timeout(1500)
         g2 = pg.locator('aside.guide2')
         if not g2.locator('.g2-step').filter(has_text='Label racks').count(): g2.get_by_role('button', name=re.compile('Labeling')).first.click(); pg.wait_for_timeout(300)
         g2.locator('.g2-step').filter(has_text='Label racks').first.click(); pg.wait_for_timeout(300)

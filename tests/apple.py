@@ -83,7 +83,7 @@ def main():
         pg.keyboard.press('Escape')
         pg.screenshot(path=str(ART / 'atlas-v46-apple-map.png'))
         # 6. Mission Guide in the one guide surface (Learn ▸ Guide me…)
-        L.menu('Learn', 'Guide me through a difficult setup…'); pg.wait_for_timeout(300)
+        L.menu('Labs', 'Guide me through a difficult setup…'); pg.wait_for_timeout(300)
         expect(pg.locator('.cmd-palette li[role=option]').first).to_contain_text('Mission:'); pg.keyboard.press('Enter'); pg.wait_for_timeout(2500)
         mh = pg.get_by_role('complementary', name='Mission guide'); expect(mh).to_be_visible()
         assert pg.locator('nav.breadcrumb li').last.inner_text().startswith('Mission:')

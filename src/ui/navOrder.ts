@@ -20,52 +20,47 @@ export type LearnMenuItem=
  |{id:string;label:string;kind:'procedures'}
  |{id:string;label:string;kind:'builds'}
  |{id:string;label:string;kind:'bootcamp'}
- |{id:string;label:string;kind:'start'}
- |{id:string;label:string;kind:'look'}
- |{id:string;label:string;kind:'feedback'};
+ |{id:string;label:string;kind:'look'};
 
 export type LearnMenuSection={stage:string;items:readonly LearnMenuItem[]};
 
-/** Progressive 4-stage organization for the `Learn ▾` menu:
- *  01 Start & Guided Path -> 02 Hands-On Labs -> 03 Memorize & Reference -> 04 Certify & Settings. */
+/** The one list of everything there is to study, on every screen (v85: the menu bar's second Learn menu joined it).
+ *  Not here on purpose: Exam Center is a top-bar tab, the level choice is Home, Feedback has its own button. */
 export const LEARN_SECTIONS:readonly LearnMenuSection[]=[
  {
   stage:'01 · Start & Guided Path',
   items:[
-   {id:'visuals',label:'Visual Lab — Access/Trunk, NAT, STP, HSRP, ACL',kind:'page',page:'visuals'},
-   {id:'bootcamp',label:'Live Bootcamp Bench — CCNA, Arista, Juniper, Aruba',kind:'bootcamp'},
    {id:'path',label:'Learning path (Day one → Expert)',kind:'panel',panel:'path'},
    {id:'career',label:'Career path',kind:'page',page:'career'},
-   {id:'coach',label:'Ask Network Atlas — BGP, Home build & Q&A',kind:'panel',panel:'coach'},
+   {id:'bootcamp',label:'Live Bootcamp Bench — CCNA, Arista, Juniper, Aruba',kind:'bootcamp'},
+   {id:'ccna',label:'CCNA 200-301 Study Plan (Labs + Pop Quizzes)',kind:'panel',panel:'ccna'},
   ],
  },
  {
   stage:'02 · Hands-On Labs & Practice',
   items:[
-   {id:'builds',label:'Real-world builds — Bank, Airport, SD-WAN…',kind:'builds'},
    {id:'exercises',label:'Guided exercises',kind:'page',page:'exercises'},
+   {id:'builds',label:'Real-world builds & how-to guides — Bank, Airport, SD-WAN…',kind:'builds'},
    {id:'academy',label:'Troubleshooting Academy — fix real tickets',kind:'panel',panel:'academy'},
-   {id:'protolab',label:'Protocol Lab — which protocol and why?',kind:'panel',panel:'protolab'},
    {id:'procedures',label:'Procedures library',kind:'procedures'},
+  ],
+ },
+ {
+  stage:'03 · See & Compare',
+  items:[
+   {id:'visuals',label:'Visual Lab — Access/Trunk, NAT, STP, HSRP, ACL',kind:'page',page:'visuals'},
+   {id:'protolab',label:'Protocol Lab — which protocol and why?',kind:'panel',panel:'protolab'},
    {id:'optics',label:'Optics & Fiber — modules, cables and speeds',kind:'page',page:'optics'},
   ],
  },
  {
-  stage:'03 · Memorize & Reference',
+  stage:'04 · Remember & Look Up',
   items:[
    {id:'drills',label:'Skill drills — unlimited repetition',kind:'panel',panel:'drills'},
    {id:'arcade',label:'Memory Arcade — mnemonics & recall games',kind:'page',page:'arcade'},
    {id:'handbook',label:'Field Handbook — tips from home to data center',kind:'panel',panel:'handbook'},
-  ],
- },
- {
-  stage:'04 · Certify & Settings',
-  items:[
-   {id:'ccna',label:'CCNA 200-301 Study Plan (Labs + Pop Quizzes)',kind:'panel',panel:'ccna'},
-   {id:'exams',label:'Certification Exam Center (CCNA, CCNP & Arista)',kind:'page',page:'exams'},
-   {id:'start',label:'Choose level / Start screen…',kind:'start'},
+   {id:'coach',label:'Ask Network Atlas — BGP, Home build & Q&A',kind:'panel',panel:'coach'},
    {id:'look',label:'Appearance: switch light / dark',kind:'look'},
-   {id:'feedback',label:'Report a bug / Feedback…',kind:'feedback'},
   ],
  },
 ];

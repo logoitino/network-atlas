@@ -487,7 +487,7 @@ export function ExamCenter({
      <button type="button" className="primary" onClick={finishExam}>Finish &amp; Score</button>
     </>}
     {stage==='report'&&<button type="button" onClick={()=>withViewTransition(()=>{setFocusBanner(null);setStage('lobby');},{kind:'screen'})}>← Exam Home</button>}
-    <button type="button" onClick={()=>{if(stage==='active')pauseActiveExam();onBack();}}>{focusBanner?.deviceName?`← Back to ${focusBanner.deviceName}`:'← Network Builder'}</button>
+    {focusBanner?.deviceName&&<button type="button" onClick={()=>{if(stage==='active')pauseActiveExam();onBack();}}>← Back to {focusBanner.deviceName}</button>}
    </div>
   </header>
 

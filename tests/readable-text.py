@@ -106,7 +106,7 @@ class Crawl:
         s.pg.get_by_role('menubar', name='Builder menu').get_by_role('menuitem', name=t, exact=True).click(); s.pg.wait_for_timeout(150)
     def items(s): return s.pg.locator('.menu-list').last.locator(':scope > li > button')
     def load(s, lab):
-        s.top('File'); s.pg.locator('.menu-list').last.get_by_role('menuitem', name='Load lab', exact=True).click(); s.pg.wait_for_timeout(200); s.pg.locator('.menu-list').last.get_by_role('menuitem', name=lab, exact=True).click(); s.pg.wait_for_timeout(900)
+        s.top('Labs'); s.pg.locator('.menu-list').last.get_by_role('menuitem', name='Load lab', exact=True).click(); s.pg.wait_for_timeout(200); s.pg.locator('.menu-list').last.get_by_role('menuitem', name=lab, exact=True).click(); s.pg.wait_for_timeout(900)
     def store(s): return s.pg.evaluate("()=>JSON.stringify({...localStorage})")
     def spot(s, name):
         """A point on the device that is not a port or covered by a panel."""
@@ -174,7 +174,7 @@ class Crawl:
                 except Exception: continue   # covered or gone: a person could not press it either
                 s.pg.wait_for_timeout(450); s.audit(f'{screen}: {lab}')
         elif kind == 'bootcamp':
-            s.fresh('network'); s.top('Learn'); s.pg.locator('.menu-list button', has_text='Live Bootcamp').first.click(); s.deep('bootcamp lobby')
+            s.fresh('network'); s.pg.get_by_role('button', name='Learn ▾', exact=True).click(); s.pg.locator('.learn-pop button', has_text='Live Bootcamp').first.click(); s.deep('bootcamp lobby')
             s.pg.locator('.bc-card .bc-btn.primary').nth(a[0]).click(); s.pg.wait_for_selector('.bc-panel'); s.deep(f'bootcamp {a[0]}'); s.tabs(f'bootcamp {a[0]}', '.bc-panel')
             for n in range(1, min(4, s.pg.locator('.bc-step-pill').count())): s.pg.locator('.bc-step-pill').nth(n).click(); s.deep(f'bootcamp {a[0]} module {n + 1}')
         elif kind == 'pdu':
@@ -215,7 +215,7 @@ class Crawl:
                 s.fresh('network', campus); s.pg.get_by_role('button', name='Learn ▾', exact=True).click(); s.pg.locator('.learn-pop button', has_text=x).first.click(); s.deep('Learn ▾ › ' + x)
         elif kind == 'device':
             s.fresh('network', boards[a[1]]); s.pick(a[0]); s.deep('device ' + a[0])
-            b = s.pg.get_by_role('button', name='Show tools', exact=True)
+            b = s.pg.get_by_role('button', name='Show tools', exact=True).or_(s.pg.locator('.hud-stepper button').first)
             if b.count(): b.click(); s.deep(f'device {a[0]}, tools shown')
             s.tabs(f'device {a[0]}')
         elif kind == 'context':

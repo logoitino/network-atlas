@@ -244,7 +244,7 @@ export function globalLearningPaletteItems(H:GlobalPaletteHandlers){
  const hbCards=(()=>{try{return studioHandbook.cards();}catch{return [];}})();
  return [
   // Workspaces & top-level screens
-  {id:'ws-exercises',group:'Go to',label:'Guided exercises catalog (all 67 hands-on labs)',hint:'Learn ▸ Guided exercises',run:()=>H.goWorkspace('exercises')},
+  {id:'ws-exercises',group:'Go to',label:'Guided exercises catalog (all 67 hands-on labs)',hint:'Learn ▾ ▸ Guided exercises',run:()=>H.goWorkspace('exercises')},
   {id:'ws-network',group:'Go to',label:'Network Builder',hint:'workspace',run:()=>H.goWorkspace('network')},
   {id:'ws-world',group:'Go to',label:'World — the 3D city & floor plans',hint:'workspace',run:()=>H.goWorkspace('world')},
   {id:'ws-plans',group:'Go to',label:'Plans — blueprint takeoff & cabling',hint:'workspace',run:()=>H.goWorkspace('plans')},
@@ -266,7 +266,7 @@ export function globalLearningPaletteItems(H:GlobalPaletteHandlers){
   {id:'ws-arcade',group:'Learn',label:'Memory Arcade — mnemonics, Match Blitz & CLI Rosetta games',hint:'16 hooks · 3 recall games',run:()=>H.goWorkspace('arcade')},
   {id:'ws-optics',group:'Learn',label:'Optics & Fiber — modules, cables and speeds',hint:'12 short lessons · which module?',run:()=>H.goWorkspace('optics')},
   {id:'l-path',group:'Learn',label:'Guided lessons & Learning path (Day one → Expert)',hint:'12 Day-one lessons · 8 chapters',run:()=>H.openLearnPath()},
-  {id:'a-career',group:'Learn',label:'Career path (Home network → AI Data Center)',hint:'Learn ▸ Career path',run:()=>H.goWorkspace('career')},
+  {id:'a-career',group:'Learn',label:'Career path (Home network → AI Data Center)',hint:'Learn ▾ ▸ Career path',run:()=>H.goWorkspace('career')},
   {id:'l-plab',group:'Learn',label:'Protocol Lab — which protocol and why?',hint:'16 side-by-side comparisons',run:()=>H.openProtocolLab()},
   {id:'l-drills',group:'Learn',label:'Skill drills — unlimited repetition',hint:'8 adaptive decks',run:()=>H.openDrill()},
   {id:'l-ac',group:'Learn',label:'Troubleshooting Academy',hint:'live incident tickets',run:()=>H.openAcademy()},

@@ -8,7 +8,7 @@ with sync_playwright() as p:
     page = b.new_page(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce')
     L = Lab(page)
 
-    # 1. Load the 23-node CCIE Enterprise Infrastructure v1.2 preset from File -> Load lab
+    # 1. Load the 23-node CCIE Enterprise Infrastructure v1.2 preset from Labs -> Load lab
     L.load('CCIE Enterprise Infrastructure v1.2 (23-node)')
     brd = L.board()
     names = {d['name'] for d in brd['devices']}
@@ -59,8 +59,7 @@ with sync_playwright() as p:
     fl = sb_page.frame_locator('iframe')
     expect(fl.locator('main.builder')).to_be_visible(timeout=20000)
     fl.get_by_role('button', name='Load a starter lab', exact=True).click()
-    fl.get_by_role('menubar', name='Builder menu').get_by_role('menuitem', name='Learn', exact=True).click()
-    fl.locator('.menu-list').last.get_by_role('menuitem', name=re.compile(r'^Guided exercises')).click()
+    fl.locator('.hud-title').evaluate('e=>document.activeElement.blur()'); sb_page.keyboard.press('Alt+g')
     sb_panel = fl.get_by_role('dialog', name='Exercise panel')
     sb_panel.get_by_role('group', name='Exercise tracks').get_by_role('button', name='CCIE EI', exact=True).click()
     expect(sb_panel.get_by_role('button', name='Start Enterprise VRF-Lite multi-tenant routing table isolation')).to_be_visible()

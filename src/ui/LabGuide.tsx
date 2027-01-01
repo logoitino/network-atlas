@@ -126,7 +126,7 @@ export function ExerciseCatalog({onOpen}:{onOpen:(id:string)=>void}){
    <div className="ex-progress"><div className="sk-bar"><span style={{width:`${Math.round(doneN/Math.max(1,all.length)*100)}%`}}/></div><span>{doneN} of {all.length} complete</span>{next&&<button className="primary" onClick={()=>onOpen(next.id)}>{doneN?'Continue':'Start'}: {next.title}</button>}</div></header>
   {(ccieMatches.length>0||capstoneMatches)&&<div className="ex-track" aria-label="CCIE Enterprise Infrastructure 16-technology track">
    <h3><span className="ex-stage-n">EI</span>CCIE Enterprise Infrastructure v1.2 — 16 Protocol Labs &amp; 23-Node Capstone<small>{CCIE_EI_TECHNOLOGIES.filter(t=>prog[t.exerciseId]?.completedAt).length}/16</small></h3>
-   <p className="fine" style={{margin:'0 0 10px'}}>Single out and master each of the 16 CCIE EI v1.1/v1.2 blueprint technologies in its own focused topology, or test everything together in the 23-node full-stack lab (also available fully working under <b>File ▸ Load lab ▸ CCIE Enterprise Infrastructure v1.2</b>).</p>
+   <p className="fine" style={{margin:'0 0 10px'}}>Single out and master each of the 16 CCIE EI v1.1/v1.2 blueprint technologies in its own focused topology, or test everything together in the 23-node full-stack lab (also available fully working under <b>Labs ▸ Load lab ▸ CCIE Enterprise Infrastructure v1.2</b>).</p>
    <div className="ex-grid">
     {ccieMatches.map(t=>{
      const ti=CCIE_EI_TECHNOLOGIES.indexOf(t);

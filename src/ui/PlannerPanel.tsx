@@ -2,7 +2,6 @@ import {useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
 import type {Progress} from '../exercises/skills';
-import {HealthTab} from './HealthTab';
 import {CapacityTab} from './CapacityTab';
 import {deviceModelLabel} from '../references';
 const deviceLabelFor=(model:string)=>{try{return deviceModelLabel({kind:'switch',modelKey:model} as never)||model;}catch{return model;}};
@@ -18,9 +17,9 @@ const TIERS:{id:NetworkTier;label:string;blurb:string;icon:string}[]=[
 ];
 
 /** Floating network planner: pick a tier, answer a few questions, review the design and build it. */
-export type AssistantTab='health'|'capacity'|'tips'|'plan'|'skills';
+export type AssistantTab='capacity'|'tips'|'plan'|'skills';
 export function PlannerPanel({engine,onAddSite,board,rt,onBuild,onAdd,onClose,onApply,onFocus,onRunCli,progress,onStartExercise,initialTab}:{engine?:import('../net/worker/browser').EngineClient;onAddSite?:(p:Plan,tier:string)=>void;board:Board;rt:NetRuntime;onBuild:(p:Plan)=>void;onAdd:(kind:string,modelKey:string)=>void;onClose:()=>void;onApply:(b:Board,msg:string)=>void;onFocus:(f:{device:string;port?:string})=>void;onRunCli:(device:string,lines:string[])=>void;progress:Progress;onStartExercise:(id:string)=>void;initialTab?:AssistantTab}){
- const [tier,setTier]=useState<NetworkTier|null>(null),[req,setReq]=useState<PlanRequest|null>(null),[step,setStep]=useState<'tier'|'ask'|'plan'|'tips'|'health'|'capacity'|'skills'>(initialTab==='plan'?'tier':initialTab??(board.devices.length?'health':'tier'));
+ const [tier,setTier]=useState<NetworkTier|null>(null),[req,setReq]=useState<PlanRequest|null>(null),[step,setStep]=useState<'tier'|'ask'|'plan'|'tips'|'capacity'|'skills'>(initialTab==='plan'?'tier':initialTab??(board.devices.length?'tips':'tier'));
  const [pos,setPos]=useState<{x:number;y:number}|null>(null);const drag=useRef<{dx:number;dy:number}|null>(null),box=useRef<HTMLElement>(null);
  const plan=useMemo(()=>{if(step!=='plan'||!req)return null;try{return planNetwork(req);}catch(e){return {error:(e as Error).message} as unknown as Plan;}},[step,req]);
  const tips=useMemo(()=>{try{return suggestionsFor(board);}catch{return [];}},[board]);
@@ -33,7 +32,6 @@ export function PlannerPanel({engine,onAddSite,board,rt,onBuild,onAdd,onClose,on
    onPointerMove={e=>{const d=drag.current;if(!d)return;setPos({x:Math.max(0,e.clientX-d.dx),y:Math.max(0,e.clientY-d.dy)});}} onPointerUp={()=>{drag.current=null;}}>
    <span className="lg-grip" aria-hidden="true">⋮⋮</span><strong>Assistant</strong><span className="lg-spacer"/>
    <div className="pl-steps" role="tablist">
-    <button role="tab" aria-selected={step==='health'} onClick={()=>setStep('health')}>Health</button>
     <button role="tab" aria-selected={step==='capacity'} onClick={()=>setStep('capacity')}>Capacity</button>
     <button role="tab" aria-selected={step==='tips'} onClick={()=>setStep('tips')}>Suggestions{tips.length?` (${tips.length})`:''}</button>
     <button role="tab" aria-selected={step==='tier'||step==='ask'||step==='plan'} onClick={()=>setStep(tier?(req?'ask':'tier'):'tier')}>Plan a network</button>
@@ -42,7 +40,6 @@ export function PlannerPanel({engine,onAddSite,board,rt,onBuild,onAdd,onClose,on
    <button onClick={onClose} aria-label="Close assistant">×</button>
   </header>
   <div className="pl-body" key={step}>
-   {step==='health'&&<HealthTab engine={engine} board={board} rt={rt} onApply={onApply} onFocus={onFocus} onRunCli={onRunCli}/>}
    {step==='capacity'&&<CapacityTab engine={engine} board={board} onFocus={id=>onFocus({device:id})} onApply={onApply}/>}
    {step==='skills'&&<SkillsTab progress={progress} onStart={onStartExercise}/>}
    {step==='tips'&&<div className="pl-tips">

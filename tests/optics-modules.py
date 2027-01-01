@@ -72,7 +72,7 @@ with sync_playwright() as p:
     pg.get_by_role('tab', name='Modules').click(); pg.locator('.tray-modules-head').get_by_role('radio', name='Automatic').click(); drag('sw1:Fo3', 'sw3:Fo3'); bd = board()
     assert len(bd['cables']) == n + 2, 'Automatic links in one drag'; assert next(d for d in bd['devices'] if d['id'] == 'sw3')['optics']['Fo3'] != 'empty', 'and seats the module'
     # 4. a guide's own links, by hand
-    L = Lab(pg); L.menu('Learn', 'How-to guides…'); pg.wait_for_timeout(600)
+    L = Lab(pg); L.learn('Real-world builds'); pg.wait_for_timeout(600)
     pg.locator('article, .howto-card').filter(has_text='Small office').first.get_by_role('button', name='Start').first.click(); pg.wait_for_timeout(2500)
     g = pg.locator('aside.guide2'); g.get_by_role('button', name='Connect it by hand').click(); mine = g.get_by_role('region', name='Connect it yourself'); expect(mine).to_be_visible()
     n = len(board()['cables']); pg.screenshot(path=str(ART / 'atlas-v72-guide-built.png')); mine.get_by_role('button').click(); pg.wait_for_timeout(900)
@@ -90,7 +90,7 @@ with sync_playwright() as p:
     pg.keyboard.press('Control+z'); expect(left).to_be_visible(); left.get_by_role('button', name='Leave them out').click(); expect(left).to_have_count(0); assert len(board()['cables']) < n
     # starting the guide again starts clean, whatever was connected by hand or done before
     def start():
-        L.menu('Learn', 'How-to guides…'); pg.wait_for_timeout(600); pg.locator('article, .howto-card').filter(has_text='Small office').first.get_by_role('button', name='Start').first.click(); pg.wait_for_timeout(2500)
+        L.learn('Real-world builds'); pg.wait_for_timeout(600); pg.locator('article, .howto-card').filter(has_text='Small office').first.get_by_role('button', name='Start').first.click(); pg.wait_for_timeout(2500)
     start(); first = g.locator('.g2-title small').inner_text(); g.get_by_role('button', name='Connect it by hand').click(); mine.get_by_role('button').click(); pg.wait_for_timeout(900)
     g.get_by_role('button', name='Do it for me').first.click(); pg.wait_for_timeout(900); g.get_by_role('button', name=re.compile('^Back to the current step')).click()
     g.get_by_role('button', name='Do it for me').first.click(); pg.wait_for_timeout(900)

@@ -22,15 +22,15 @@ def main():
         bar.get_by_role('menuitem', name='File', exact=True).focus()
         pg.keyboard.press('ArrowRight'); assert pg.evaluate(ACT) == 'Edit'
         pg.keyboard.press('ArrowLeft'); assert pg.evaluate(ACT) == 'File'
-        pg.keyboard.press('End'); assert pg.evaluate(ACT) == 'Learn'
+        pg.keyboard.press('End'); assert pg.evaluate(ACT) == 'Help'
         pg.keyboard.press('Home'); assert pg.evaluate(ACT) == 'File'
         pg.keyboard.press('ArrowDown'); pg.wait_for_timeout(150)
         assert bar.get_by_role('menuitem', name='File', exact=True).get_attribute('aria-expanded') == 'true'
         assert pg.evaluate(ACT).startswith('New workspace'), pg.evaluate(ACT)
         pg.keyboard.press('ArrowUp'); pg.keyboard.press('ArrowDown'); assert pg.evaluate(ACT).startswith('New workspace')
-        pg.keyboard.press('l'); assert pg.evaluate(ACT).startswith('Load lab'), pg.evaluate(ACT)   # type-ahead
+        pg.keyboard.press('i'); assert pg.evaluate(ACT).startswith('Import from'), pg.evaluate(ACT)   # type-ahead
         pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(150); assert pg.locator('.menu-list.sub').count() == 1
-        pg.keyboard.press('ArrowLeft'); pg.wait_for_timeout(150); assert pg.locator('.menu-list.sub').count() == 0 and pg.evaluate(ACT).startswith('Load lab')
+        pg.keyboard.press('ArrowLeft'); pg.wait_for_timeout(150); assert pg.locator('.menu-list.sub').count() == 0 and pg.evaluate(ACT).startswith('Import from')
         pg.keyboard.press('Escape'); pg.wait_for_timeout(150); assert pg.locator('.menu-list').count() == 0 and pg.evaluate(ACT) == 'File'
         # typing a letter on the menu bar does not fire the app's single-letter shortcuts (L = Assistant)
         pg.keyboard.press('l'); pg.wait_for_timeout(200); assert pg.evaluate(ACT) == 'Labs'

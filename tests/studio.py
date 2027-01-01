@@ -80,7 +80,7 @@ def main():
         expect(pg.locator('.hud-status').first).not_to_be_empty()
         pg.screenshot(path=str(ART / 'atlas-v46-mop-ran.png'))
         # Learn ▸ Field Handbook: search + filters
-        L.menu('Learn', 'Field Handbook — tips from home to data center…'); pg.wait_for_timeout(500)
+        L.learn('Field Handbook'); pg.wait_for_timeout(500)
         hb = pg.get_by_role('region', name='Field Handbook'); expect(hb).to_be_visible()
         n_all = hb.locator('.hb-list > li').count(); hb.get_by_label('Search the Handbook').fill('optics'); pg.wait_for_timeout(200)
         assert 0 < hb.locator('.hb-list > li').count() < n_all
@@ -98,7 +98,7 @@ def main():
             link.click(); pg.wait_for_timeout(1500); expect(pg.locator('aside.guide2')).to_be_visible()
             expect(pg.locator('aside.guide2 .g2-card h3 .pro-tip-chip')).to_be_visible()  # Pro tip on the guide step
             pg.screenshot(path=str(ART / 'atlas-v46-handbook-link.png'))
-            L.menu('Learn', 'Field Handbook — tips from home to data center…'); pg.wait_for_timeout(400); hb = pg.get_by_role('region', name='Field Handbook')
+            L.learn('Field Handbook'); pg.wait_for_timeout(400); hb = pg.get_by_role('region', name='Field Handbook')
             # v49: cited cards carry a fidelity badge beside their title (verified / simplified / not yet verified, with the source)
             # Navigation now restores the previous query. Check cited cards across the full library.
             expect(hb.get_by_label('Search the Handbook')).to_have_value('dual isp')

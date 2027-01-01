@@ -95,7 +95,7 @@ def main():
         expect(dock).to_have_count(0)
 
         # 5. Guided walkthrough (GuidePanel2) collapses to slim rail on blank-canvas click without cancelling
-        L.menu('Learn', 'Day one · lesson 1: What is a network?')
+        L.learn('Learning path'); pg.get_by_role('region', name='Learning path').get_by_role('button', name=re.compile('What is a network')).first.click()
         pg.wait_for_timeout(350)
         g2 = pg.locator('aside.guide2')
         expect(g2).to_be_visible()

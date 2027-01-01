@@ -145,7 +145,7 @@ function App(){
 // v33 (B26): a first visit with no saved work opens the Career path (the beginner's front door); afterwards the app
 // reopens wherever the hash says, else the Network Builder
 const FIRST_KEY='network-atlas-visited';
-function LearnMenu({page,go,learn,onOpenStart,onFeedback}:{page:LabPage;go:(p:LabPage)=>void;learn:(p:Panel)=>void;onOpenStart:()=>void;onFeedback:()=>void}){
+function LearnMenu({page,go,learn}:{page:LabPage;go:(p:LabPage)=>void;learn:(p:Panel)=>void}){
  const [open,setOpen]=useState(false),ref=useRef<HTMLDivElement>(null);
  useEffect(()=>{if(!open)return;const off=(e:PointerEvent)=>{if(!ref.current?.contains(e.target as Node))setOpen(false);};const k=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false);};window.addEventListener('pointerdown',off);window.addEventListener('keydown',k);return()=>{window.removeEventListener('pointerdown',off);window.removeEventListener('keydown',k);};},[open]);
  const learning=page==='career'||page==='exercises'||page==='guided'||page==='arcade'||page==='optics'||page==='visuals';
@@ -156,9 +156,7 @@ function LearnMenu({page,go,learn,onOpenStart,onFeedback}:{page:LabPage;go:(p:La
   if(it.kind==='procedures'){requestLearnScreen({kind:'procedures'});go('network');return;}
   if(it.kind==='builds'){requestLearnScreen({kind:'builds'});go('network');return;}
   if(it.kind==='bootcamp'){requestLearnScreen({kind:'bootcamp'});go('network');return;}
-  if(it.kind==='start'){onOpenStart();return;}
-  if(it.kind==='look'){setTheme(isDark()?'light':'dark');return;}
-  onFeedback();
+  setTheme(isDark()?'light':'dark');
  };
  return <div className="learn-menu" ref={ref}><button type="button" aria-haspopup="menu" aria-expanded={open} aria-pressed={learning} onClick={()=>setOpen(o=>!o)}>Learn ▾</button>
   {open&&<div className="learn-pop" role="menu" aria-label="Learn">
@@ -276,7 +274,7 @@ function Workspace(){
     <button type="button" className="ws-home-btn" aria-label="Home" title="Home · Return to a workspace or choose your level" onClick={openStart}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 7 8 1l7 6M3 6v8h3v-4h4v4h3V6"/></svg><span>Home</span></button>
    </span>
    {/* v34 IA: the top bar is about where you are (workspaces); what to study lives under Learn ▾ */}
-   <LearnMenu page={page} go={go} learn={p=>visit(`network/${p}`)} onOpenStart={openStart} onFeedback={openFeedback}/>
+   <LearnMenu page={page} go={go} learn={p=>visit(`network/${p}`)}/>
    {TOP_BAR_WORKSPACES.filter(id=>workspaceShown(ob.tier,id)).map(id=>{const name=LABS.find(([k])=>k===id)?.[1]??id;return <button key={id} aria-label={name} aria-pressed={isWorkspaceActive(id,page)} title={id==='studio'?'Project Studio — Plan, Floor Plans & Takeoff, Design, Materials & Estimating, Build, Execute, Handover':undefined} onClick={()=>go(id)}>{name}{id==='studio'&&page==='plans'?<span className="ws-sub-pill" aria-hidden="true"> · Plans</span>:null}</button>;})}
    {/* v49: workspaces tucked away while you learn are one visible click away (not only in Learn ▾) */}
    {TOP_BAR_WORKSPACES.some(id=>!workspaceShown(ob.tier,id))&&<button type="button" className="ws-more" title="Some workspaces are tucked away while you learn — show them all" onClick={()=>setTier('all')}>Show everything</button>}
@@ -325,9 +323,9 @@ function Workspace(){
    else if(l.kind==='drills'){requestLearnScreen({kind:'drills',deck:l.ref});go('network');}
    else{requestLearnScreen({kind:'path'});go('network');}
   }}/>}
-  {page==='arcade'&&!start&&<MemoryArcade onOpenExercise={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}} onBackToBuilder={()=>go('network')}/>}
-  {page==='optics'&&!start&&<OpticsGuide onBack={()=>go('network')} onLab={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}}/>}
-  {page==='visuals'&&!start&&<VisualLab onBack={()=>go('network')} onOpenBootcamp={(trackId,moduleIdx)=>{requestLearnScreen({kind:'bootcamp',trackId,moduleIdx});go('network');}}/>}
+  {page==='arcade'&&!start&&<MemoryArcade onOpenExercise={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}}/>}
+  {page==='optics'&&!start&&<OpticsGuide onLab={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}}/>}
+  {page==='visuals'&&!start&&<VisualLab onOpenBootcamp={(trackId,moduleIdx)=>{requestLearnScreen({kind:'bootcamp',trackId,moduleIdx});go('network');}}/>}
   {page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&page!=='arcade'&&page!=='optics'&&page!=='visuals'&&<Builder workRequest={!start&&route===workRequest?.view?workRequest:null} onWorkHandled={t=>setWorkRequest(v=>v===t?null:v)} panel={panel} onPanel={showPanel} view={page==='datacenter'?'dc':page==='world'?'world':page==='plans'?'plans':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
  </>;
 }

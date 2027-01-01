@@ -52,12 +52,12 @@ def above_dock(pg, sel, why):
 def certifier_region(pg): return pg.get_by_role('region', name='Cable certifier')
 
 def open_panel(L):
-    L.menu('Learn'); L.page.locator('.menu-list').last.get_by_role('menuitem', name=re.compile(r'^Guided exercises')).click(); L.page.wait_for_timeout(400)
+    L.page.keyboard.press('Alt+g'); L.page.wait_for_timeout(400)
     expect(L.page.get_by_role('dialog', name='Exercise panel')).to_be_visible()
 
 def start_first_exercise(L):
     # the item carries its ⌥G shortcut in a <kbd>, so its accessible name is "Guided exercises⌥G": L.menu matches exactly, use a prefix
-    L.menu('Learn'); L.page.locator('.menu-list').last.get_by_role('menuitem', name=re.compile(r'^Guided exercises')).click(); L.page.wait_for_timeout(300)
+    L.page.keyboard.press('Alt+g'); L.page.wait_for_timeout(300)
     panel = L.page.get_by_role('dialog', name='Exercise panel'); expect(panel).to_be_visible()
     panel.locator('.lg-catalog li button').first.click(); L.page.wait_for_timeout(700)
 
@@ -83,7 +83,7 @@ with sync_playwright() as p:
     start_first_exercise(L); exercise_in_front(pg, 'A3'); errors += L.errors; ctx.close()
 
     # A4) checker finding: the How-to library shares the right-side host (z 12) that covers the exercise panel (z 8)
-    ctx, pg, L = fresh(); L.menu('Learn', 'How-to guides…'); pg.wait_for_timeout(400)
+    ctx, pg, L = fresh(); L.learn('Real-world builds'); pg.wait_for_timeout(400)
     expect(pg.get_by_role('region', name='How-to guides')).to_be_visible()
     start_first_exercise(L); exercise_in_front(pg, 'A4')
     assert pg.get_by_role('region', name='How-to guides').count() == 0, 'A4: starting an exercise closes the How-to library'
@@ -115,7 +115,7 @@ with sync_playwright() as p:
     exercise_in_front(pg, 'B'); errors += L.errors; ctx.close()
 
     # C) certifier + Automatic cable armed → File ▸ New workspace
-    ctx, pg, L = fresh(); certifier(L); L.menu('Insert', 'Automatic cable'); pg.wait_for_timeout(200)
+    ctx, pg, L = fresh(); certifier(L); L.menu('Insert', 'Cable', 'Automatic (picks the right cable)'); pg.wait_for_timeout(200)
     assert auto_checked(L) == 'true', 'Automatic cable is armed'
     L.menu('File', 'New workspace'); pg.wait_for_timeout(400)
     assert pg.locator(DOCK).get_attribute('data-dock-mode') == 'minimized', 'C: New workspace puts the dock back to its bar'
@@ -130,7 +130,7 @@ with sync_playwright() as p:
     errors += L.errors; ctx.close()
 
     # E) certifier + Path panel + Automatic cable → Data Center: armed tools and the covering panel go; the dock may stay (light switch)
-    ctx, pg, L = fresh(); certifier(L); L.menu('Analyze', 'Path, lengths & budgets…'); L.menu('Insert', 'Automatic cable'); pg.wait_for_timeout(300)
+    ctx, pg, L = fresh(); certifier(L); L.menu('Analyze', 'Path, lengths & budgets…'); L.menu('Insert', 'Cable', 'Automatic (picks the right cable)'); pg.wait_for_timeout(300)
     assert pg.locator('main.builder .path-host').count() == 1 and auto_checked(L) == 'true'
     pg.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Data Center', exact=True).click(); pg.wait_for_timeout(1200)
     assert pg.locator('main.builder .path-host').count() == 0, 'E: the Path panel is put away'
@@ -156,7 +156,7 @@ with sync_playwright() as p:
         errors += L.errors; ctx.close()
 
     # H) How-to library → certifier: a learning panel stays, above the dock; the certifier is uncovered
-    ctx, pg, L = fresh(); L.menu('Learn', 'How-to guides…'); pg.wait_for_timeout(400); certifier(L)
+    ctx, pg, L = fresh(); L.learn('Real-world builds'); pg.wait_for_timeout(400); certifier(L)
     expect(pg.get_by_role('region', name='How-to guides')).to_be_visible(); above_dock(pg, 'main.builder .path-host', 'H')
     uncovered(pg, f'{DOCK} .bd-body', 'H'); errors += L.errors; ctx.close()
 
@@ -204,11 +204,11 @@ with sync_playwright() as p:
     uncovered(pg, f'{DOCK} .bd-body', 'L'); errors += L.errors; ctx.close()
 
     # N) Academy ticket → Path: the Academy closes like any panel; reopening it shows the same running ticket
-    ctx, pg, L = fresh(); L.menu('Learn', 'Troubleshooting Academy — tickets, coach, review…'); pg.wait_for_timeout(700)
+    ctx, pg, L = fresh(); L.learn('Troubleshooting Academy'); pg.wait_for_timeout(700)
     host = pg.locator('.learn-host-wrap.academy-host'); host.get_by_role('button', name=re.compile('My PC says no network')).click(); pg.wait_for_timeout(1500)
     expect(host).to_contain_text('0 commands'); L.menu('Analyze', 'Path, lengths & budgets…'); pg.wait_for_timeout(500)
     assert host.count() == 0, 'N: Path puts the Academy away'; uncovered(pg, 'main.builder .path-host', 'N')
-    L.menu('Learn', 'Troubleshooting Academy — tickets, coach, review…'); pg.wait_for_timeout(700)
+    L.learn('Troubleshooting Academy'); pg.wait_for_timeout(700)
     expect(host).to_contain_text('0 commands'); expect(host).to_contain_text(re.compile(r'\d+:\d\d'))
     assert pg.locator('main.builder .path-host:not(.learn-host-wrap)').count() == 0, 'N: the Academy puts Path away'
     errors += L.errors; ctx.close()

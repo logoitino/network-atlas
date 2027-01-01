@@ -57,9 +57,7 @@ def main():
             pg.keyboard.press('Alt+b'); pg.locator('.workspaces').first.click(position={'x': 5, 'y': 5}) if False else None
         L.view('2d'); pg.wait_for_timeout(500)
         # Events view: the engine's events with severity chips, filters, click → map, Explain per line
-        L.menu('View', 'Event log') if False else None
-        pg.get_by_role('menubar', name='Builder menu').get_by_role('menuitem', name='Simulate', exact=True).click()
-        pg.locator('.menu-list').last.get_by_role('menuitem', name=re.compile('^Event log')).click(); pg.wait_for_timeout(600)
+        pg.get_by_role('tab', name=re.compile('^Events')).first.click(); pg.wait_for_timeout(600)
         rows = pg.locator('.ev-list tbody tr'); expect(rows.first).to_be_visible(timeout=6000)
         expect(pg.locator('.ev-list .ev-sev').first).to_be_visible()
         pg.get_by_label('Severity').select_option('3'); pg.wait_for_timeout(200); n3 = rows.count(); pg.get_by_label('Severity').select_option('7'); assert rows.count() >= n3

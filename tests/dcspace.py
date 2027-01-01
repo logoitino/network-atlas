@@ -47,7 +47,7 @@ with sync_playwright() as p:
                             if o.is_visible(): assert not inter(fb, o.bounding_box()), (tag, 'the device card covers', sel, pg.evaluate(DIAG), settled)
             if lab:  # with the right panel open the header is its first section, above the workflow tabs
                 pg.get_by_label('Workspace view', exact=True).select_option('floor'); pg.wait_for_timeout(800)
-                pg.get_by_role('button', name='Show tools').click(); pg.wait_for_timeout(900)
+                L.tools(); pg.wait_for_timeout(900)
                 expect(pg.locator('.di-float')).to_have_count(0); fl = pg.locator('#builder-workflow .di-flow'); expect(fl).to_be_visible(); expect(fl).to_contain_text('core-1')
                 fb, tb = fl.bounding_box(), pg.locator('#builder-workflow nav.workflow-tabs').bounding_box()
                 assert not inter(fb, tb) and fb['y'] + fb['height'] <= tb['y'] + 1, ('header in flow above the tabs', fb, tb)
@@ -70,7 +70,7 @@ with sync_playwright() as p:
         # P1-3: More tools is open (or closed) from the first paint — never a closed→open flash
         pg.get_by_label('Workspace view', exact=True).select_option('2d'); pg.wait_for_timeout(500)
         if pg.get_by_role('button', name='Close inspector').count(): pg.get_by_role('button', name='Close inspector').first.click(); pg.wait_for_timeout(300)
-        seq = pg.evaluate('''()=>new Promise(res=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='Show tools');const out=[];b.click();
+        seq = pg.evaluate('''()=>new Promise(res=>{const b=[...document.querySelectorAll('button')].find(x=>x.closest('.hud-stepper'));const out=[];b.click();
           let n=0;const tick=()=>{const d=document.querySelector('details.workflow-more');out.push(d?(d.open?1:0):-1);if(++n<40)requestAnimationFrame(tick);else res(out);};requestAnimationFrame(tick);})''')
         seen = [x for x in seq if x != -1]; assert seen and len(set(seen)) == 1, ('More tools flips after the first paint', seq)
         pg.close()
@@ -80,7 +80,7 @@ with sync_playwright() as p:
         # QA's path: a lab (its links come up → an L1 "Cable connected" card), World and back, then the mission
         L.load('Campus core / access'); pg.wait_for_timeout(1500); ws = pg.get_by_role('navigation', name='Lab workspaces')
         ws.get_by_role('button', name='World').click(); pg.wait_for_timeout(1500); ws.get_by_role('button', name='Network Builder').click(); pg.wait_for_timeout(800)
-        L.menu('Learn', 'Build a complete network… (Guided / Hints / Solo)'); pg.wait_for_timeout(3000)
+        L.menu('Labs', 'Build a complete network… (Guided / Hints / Solo)'); pg.wait_for_timeout(3000)
         assert pg.locator('.teach-toast').count(), 'the repro shows a teaching card'
         for t in pg.locator('.teach-toast').all():
             if not t.is_visible(): continue

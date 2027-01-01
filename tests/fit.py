@@ -23,7 +23,7 @@ with sync_playwright() as p:
     b = launch(p)
     # A) every lab, on the view it opens with and after Fit
     pg = b.new_page(viewport={'width': 1440, 'height': 900}); Lab(pg)
-    pg.get_by_role('menubar', name='Builder menu').get_by_role('menuitem', name='File', exact=True).click(); pg.locator('.menu-list').last.get_by_role('menuitem', name='Load lab', exact=True).click(); pg.wait_for_timeout(400)
+    pg.get_by_role('menubar', name='Builder menu').get_by_role('menuitem', name='Labs', exact=True).click(); pg.locator('.menu-list').last.get_by_role('menuitem', name='Load lab', exact=True).click(); pg.wait_for_timeout(400)
     labs = [x.split('\n')[0] for x in pg.locator('.menu-list').last.locator('[role=menuitem]').all_inner_texts()]; pg.close(); assert len(labs) >= 20, labs
     bad = []
     for n, lab in enumerate(labs):

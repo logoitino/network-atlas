@@ -68,7 +68,7 @@ with sync_playwright() as p:
     expect(ec.locator('.exam-feedback')).to_be_visible()
 
     # 5. Network Builder -> Device Inspector inline Exam Coach -> topic-focused deep-link back into Exam Center!
-    ec.get_by_role('button', name='← Network Builder', exact=True).click()
+    page.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Network Builder', exact=True).click()
     page.wait_for_timeout(600)
     lab.load('Campus core / access')
     page.wait_for_timeout(800)

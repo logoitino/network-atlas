@@ -33,7 +33,7 @@ with sync_playwright() as p:
     page.get_by_role('menuitem', name='Close guide').click()
 
     # 2. Inline search inside Learning Path (Day-one guided lessons & chapters)
-    L.menu('Learn', 'Learning path (Day one → Expert)…')
+    L.learn('Learning path')
     lpath = page.get_by_role('region', name='Learning path')
     expect(lpath).to_be_visible()
     lpath.get_by_role('searchbox', name='Search guided lessons and learning path').fill('DHCP')
@@ -41,8 +41,7 @@ with sync_playwright() as p:
     lpath.get_by_role('button', name='Close learning path').click()
 
     # 3. Inline search inside Builder Exercise Panel (802.3ad -> LACP + _consistency.buttons_ok + Minimize hook check)
-    L.menu('Learn')
-    page.locator('.menu-list').last.get_by_role('menuitem', name=re.compile(r'^Guided exercises')).click()
+    page.locator('body').click(position={'x': 2, 'y': 2}); page.keyboard.press('Alt+g')
     ex_panel = page.get_by_role('dialog', name='Exercise panel')
     expect(ex_panel).to_be_visible()
     ex_panel.get_by_role('searchbox', name='Search guided exercises').fill('802.3ad')

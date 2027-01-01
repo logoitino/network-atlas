@@ -1,6 +1,7 @@
 """Shared helpers for the ported legacy browser suites (chassis, hardware, manage, navigation, stacking, switching, toolbox).
-Drives today's UI: top menu bar (File ▸ Load lab …), closed-by-default tools panel, folded tool rail, device tray."""
+Drives today's UI: top menu bar (Labs ▸ Load lab …), closed-by-default tools panel, folded tool rail, device tray."""
 from pathlib import Path
+import re
 import os,json
 ROOT=Path(__file__).resolve().parents[1]
 URL=Path(os.environ.get('ATLAS_HTML',ROOT/'network-atlas-uplink-pilot.html')).resolve().as_uri() # ATLAS_HTML: a private build
@@ -29,9 +30,14 @@ class Lab:
    # a menu still springing open moves its items under a resting pointer, which closes the submenu just opened
    s.page.wait_for_function("()=>[...document.querySelectorAll('.menu-list')].every(m=>m.getAnimations().every(a=>a.playState!=='running'))")
    s.page.locator('.menu-list').last.get_by_role('menuitem',name=item,exact=True).click()
- def load(s,lab):s.menu('File','Load lab',lab);s.page.wait_for_timeout(400)
+ def load(s,lab):s.menu('Labs','Load lab',lab);s.page.wait_for_timeout(400)
+ def learn(s,name):
+  """Top bar ▸ Learn ▾ ▸ the entry that starts with name (v85: everything to study is in this one list)"""
+  s.page.get_by_role('navigation',name='Lab workspaces').get_by_role('button',name='Learn ▾').click();s.page.locator('.learn-pop button').filter(has_text=re.compile('^'+re.escape(name))).first.click()
  def tools(s,open_=True):
   if open_ and s.button('Show tools').count():s.button('Show tools').click()
+  elif open_ and s.page.get_by_role('navigation',name='Workflow steps').count():  # v85: the 01–04 steps open it
+   n=s.page.get_by_role('navigation',name='Workflow steps');(n.locator('[aria-current=step]') if n.locator('[aria-current=step]').count() else n.get_by_role('button')).first.click()
   if not open_ and s.button('Hide tools').count():s.button('Hide tools').click()
  def step(s,name):
   s.tools()

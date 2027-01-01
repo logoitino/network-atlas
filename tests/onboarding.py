@@ -24,7 +24,7 @@ def main():
         ss.get_by_role('button', name=re.compile("^I'm new to networking")).click(); pg.wait_for_timeout(1200)
         expect(ss).to_have_count(0)
         # beginner view: the essentials only
-        assert menus(pg) == ['File', 'Edit', 'View', 'Learn'], menus(pg)
+        assert menus(pg) == ['File', 'Edit', 'View', 'Labs', 'Help'], menus(pg)
         assert pg.locator('nav.workspaces > button:not(.ws-more)').all_inner_texts() == ['Network Builder']
         expect(pg.locator('nav.workspaces > .ws-more')).to_be_visible()  # v49: the tucked-away workspaces are one visible click away
         cats = pg.locator('.tray-cats button').evaluate_all("bs=>bs.map(b=>b.getAttribute('aria-label'))")
@@ -49,7 +49,7 @@ def main():
         pg.locator('.learn-menu > button').click(); pg.wait_for_timeout(200); pg.locator('.learn-pop button', has_text='Learning path').click(); pg.wait_for_timeout(400)
         expect(pg.get_by_role('region', name='Learning path')).to_be_visible(); pg.get_by_role('button', name='Close learning path').click(); pg.wait_for_timeout(300)
         # Learn ▸ Protocol Lab: run every option, try one on the map
-        L.menu('Learn', 'Protocol Lab — which protocol and why?…'); lab = pg.get_by_role('region', name='Protocol lab'); expect(lab).to_be_visible()
+        L.learn('Protocol Lab'); lab = pg.get_by_role('region', name='Protocol lab'); expect(lab).to_be_visible()
         lab.locator('button.primary').first.click(); pg.wait_for_timeout(800); n0 = len(L.board()['devices'])
         lab.get_by_role('button', name='Try on the map').first.click(); pg.wait_for_timeout(800)
         expect(lab).to_have_count(0); assert len(L.board()['devices']) >= 2; expect(L.status).to_contain_text('Protocol Lab')

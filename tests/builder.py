@@ -25,7 +25,9 @@ def run(page):
  def button(name): return page.get_by_role('button',name=name,exact=True)
  def click(name):
   # v31: the tools panel starts closed and closes again on reload; hiding an already-hidden panel is a no-op
-  if name=='Hide tools' and not button(name).count() and button('Show tools').count():return
+  if name=='Hide tools' and not button(name).count():return
+  if name=='Show tools' and not button(name).count():  # v85: the 01–04 steps open it
+   n=page.get_by_role('navigation',name='Workflow steps');(n.locator('[aria-current=step]') if n.locator('[aria-current=step]').count() else n.get_by_role('button')).first.click();return
   # v31: map actions (Fit map, Tidy layout, Assistant…) fold into the rail's 'More map tools'; open it when needed
   if not button(name).count() and button('More map tools').count() and button('More map tools').get_attribute('aria-expanded')=='false':button('More map tools').click()
   button(name).last.click()
@@ -39,7 +41,7 @@ def run(page):
  status=page.locator('.builder .hud-status[role=status]')  # the status line (port cards have their own role=status headline)
  # v31: the map opens canvas-first (tools panel closed); these flows drive the workflow panel, so open it like a learner would
  expect(page.get_by_role('complementary',name='Build workflow')).to_have_count(0)
- if button('Show tools').count():click('Show tools')
+ if not button('Hide tools').count():click('Show tools')
  expect(page.locator('main.builder')).to_be_visible()
  return button,click,step,select,snap,port,summary,status,errors,requests
 
@@ -575,7 +577,7 @@ def deep_ports(page):
 def pt_workflow(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Hide tools')
- page.get_by_role('tab',name='Labs').click();click('Load Inter-VLAN routing');page.wait_for_timeout(900)
+ page.get_by_role('menubar',name='Builder menu').get_by_role('menuitem',name='Labs',exact=True).click();page.get_by_role('menuitem',name='Load lab',exact=True).click();page.get_by_role('menuitem',name='Inter-VLAN routing',exact=True).click();page.wait_for_timeout(900)
  ids={d['name']:d['id'] for d in snap()['devices']}
  # Send test ping in realtime: first try may lose a packet to router ARP; second succeeds
  page.keyboard.press('Alt+p')
@@ -616,7 +618,7 @@ def pt_workflow(page):
  ins=page.get_by_role('dialog',name=re.compile('Inspect'));expect(ins).to_contain_text('MAC table');expect(ins.locator('td.mono').first).to_be_visible()
  page.keyboard.press('Alt+v')
  # OCP pod: SONiC CLI on a rack switch
- page.get_by_role('tab',name='Labs').click();click('Load OCP 4-plane Clos pod');page.wait_for_timeout(900)
+ page.get_by_role('menubar',name='Builder menu').get_by_role('menuitem',name='Labs',exact=True).click();page.get_by_role('menuitem',name='Load lab',exact=True).click();page.get_by_role('menuitem',name='OCP 4-plane Clos pod',exact=True).click();page.wait_for_timeout(900)
  rsw=next(d for d in snap()['devices'] if d['name'].startswith('rsw001'))
  dev_click(page,page.locator(f'[data-device="{rsw["id"]}"] [role=button]').first);page.locator('.dock-inspector').get_by_role('tab',name='CLI').click()
  cli=page.get_by_role('region',name='Device CLI');box=cli.locator('.live-cli-form input');box.fill('show interfaces status');box.press('Enter')
@@ -649,9 +651,9 @@ def menus_and_context(page):
  for _ in range(3): click('Use this port pair');click('Create direct link')
  click('Hide tools')
  bar=page.get_by_role('menubar',name='Builder menu')
- for m in ['File','Edit','View','Insert','Simulate','Analyze','Labs','Learn']: expect(bar.get_by_role('menuitem',name=m,exact=True)).to_be_visible()
+ for m in ['File','Edit','View','Insert','Simulate','Analyze','Labs','Help']: expect(bar.get_by_role('menuitem',name=m,exact=True)).to_be_visible()
  # every rail tool is also in the top menu (v34 IA: pointer modes in Edit, note in Insert, ping in Simulate, analysis in Analyze)
- for menu,items in [('Edit',['Select / move','Pan','Delete tool','Command palette']),('Insert',['Place note']),('Simulate',['Send test ping','Complex PDU…']),('Analyze',['Inspect tables','Traffic generator','Assistant: health, suggestions & skills…'])]:
+ for menu,items in [('Edit',['Select / move','Pan','Delete tool']),('Insert',['Place note']),('Simulate',['Send test ping','Complex PDU…']),('Analyze',['Inspect tables','Traffic generator','Health check'])]:
   bar.get_by_role('menuitem',name=menu,exact=True).click()
   for t in items: expect(page.get_by_role('menuitem',name=t)).to_be_visible()
   page.keyboard.press('Escape')
@@ -710,11 +712,11 @@ def colors_and_3d_exercise(page):
 def assistant_health(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  click('Hide tools')
- page.get_by_role('tab',name='Labs').click();click('Load Inter-VLAN routing');page.wait_for_timeout(800)
+ page.get_by_role('menubar',name='Builder menu').get_by_role('menuitem',name='Labs',exact=True).click();page.get_by_role('menuitem',name='Load lab',exact=True).click();page.get_by_role('menuitem',name='Inter-VLAN routing',exact=True).click();page.wait_for_timeout(800)
  # break it: shut the router uplink, then let the health check find and fix it
  r=next(d for d in snap()['devices'] if d['kind']=='router')
  page.evaluate("""id=>{const k='network-atlas-builder-v1',b=JSON.parse(localStorage.getItem(k));const d=b.devices.find(x=>x.id===id);d.disabled=['Cu1'];localStorage.setItem(k,JSON.stringify(b));}""",r['id']);page.reload()
- page.get_by_role('button',name='Hide tools').click() if page.get_by_role('button',name='Hide tools').count() else None;page.mouse.click(700,500);page.keyboard.press('Alt+k');a=page.get_by_role('dialog',name='Assistant');expect(a.locator('.health-head')).to_be_visible()
+ page.get_by_role('button',name='Hide tools').click() if page.get_by_role('button',name='Hide tools').count() else None;page.mouse.click(700,500);page.keyboard.press('Alt+k');a=page.get_by_role('region',name='Check my setup');expect(a.locator('.health-head')).to_be_visible()
  expect(a.locator('.findings li.sev-err').first).to_be_visible()
  a.locator('.findings li.sev-err .f-head').first.click();a.locator('.f-body .primary').first.click()
  # v36: the fix is applied by the engine worker (async, a few ms): wait for the board to change
@@ -731,7 +733,7 @@ def anatomy_osi_export(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  page.set_default_timeout(30000)
  click('Hide tools')
- page.get_by_role('tab',name='Labs').click();click('Load Inter-VLAN routing');page.wait_for_timeout(800)
+ page.get_by_role('menubar',name='Builder menu').get_by_role('menuitem',name='Labs',exact=True).click();page.get_by_role('menuitem',name='Load lab',exact=True).click();page.get_by_role('menuitem',name='Inter-VLAN routing',exact=True).click();page.wait_for_timeout(800)
  sw=next(d for d in snap()['devices'] if d['kind']=='switch')
  bb=page.locator(f'[data-device="{sw['id']}"] [role=button]').first.bounding_box();page.mouse.click(bb['x']+6,bb['y']+bb['height']/2)
  an=page.get_by_label('Device anatomy');expect(an).to_be_visible()
@@ -761,7 +763,7 @@ def configuring(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  page.set_default_timeout(30000)
  click('Hide tools')
- page.get_by_role('tab',name='Labs').click();click('Load Inter-VLAN routing');page.wait_for_timeout(800)
+ page.get_by_role('menubar',name='Builder menu').get_by_role('menuitem',name='Labs',exact=True).click();page.get_by_role('menuitem',name='Load lab',exact=True).click();page.get_by_role('menuitem',name='Inter-VLAN routing',exact=True).click();page.wait_for_timeout(800)
  dv=snap()['devices'];sw=next(d for d in dv if d['kind']=='switch');r=next(d for d in dv if d['kind']=='router')
  # Shift-click several ports -> bulk panel -> commands run in the CLI and land on the board
  ps=page.locator(f'[data-port^="{sw['id']}:"]');ps.nth(4).click()
@@ -793,7 +795,7 @@ def guidance(page):
  button,click,step,select,snap,port,summary,status,errors,_=run(page)
  page.set_default_timeout(30000)
  click('Hide tools')
- page.get_by_role('tab',name='Labs').click();click('Load Inter-VLAN routing');page.wait_for_timeout(800)
+ page.get_by_role('menubar',name='Builder menu').get_by_role('menuitem',name='Labs',exact=True).click();page.get_by_role('menuitem',name='Load lab',exact=True).click();page.get_by_role('menuitem',name='Inter-VLAN routing',exact=True).click();page.wait_for_timeout(800)
  dv=snap()['devices'];pc=next(d for d in dv if d['kind'] in ('workstation','laptop'))
  # break PC1's gateway: the advisor badges it, the next-step card fixes it in one click
  page.evaluate("""id=>{const k='network-atlas-builder-v1',b=JSON.parse(localStorage.getItem(k));const d=b.devices.find(x=>x.id===id);d.net.host.gateway='';localStorage.setItem(k,JSON.stringify(b));}""",pc['id']);page.reload();page.mouse.click(300,885)
@@ -812,7 +814,7 @@ def guidance(page):
  page.wait_for_timeout(1000);page.evaluate("()=>{const k='network-atlas-ui-v1',m=JSON.parse(localStorage.getItem(k));m.at-=600000;localStorage.setItem(k,JSON.stringify(m));}");page.reload();wb=page.get_by_role('dialog',name='Welcome back');expect(wb).to_be_visible()
  wb.get_by_role('button',name=re.compile('Continue on')).click();expect(page.locator('.dock-inspector')).to_be_visible()
  # guided tour from the Learn menu
- page.get_by_role('menubar',name='Builder menu').get_by_role('menuitem',name='Learn',exact=True).click();page.get_by_role('menuitem',name='Take the guided tour').click()
+ page.get_by_role('menubar',name='Builder menu').get_by_role('menuitem',name='Help',exact=True).click();page.get_by_role('menuitem',name='Take the guided tour').click()
  tour=page.get_by_role('dialog',name='Guided tour');expect(tour).to_be_visible();tour.get_by_role('button',name='Next').click();tour.get_by_role('button',name='Skip tour').click();expect(tour).to_have_count(0)
  assert not errors,errors
 

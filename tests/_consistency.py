@@ -54,13 +54,13 @@ def run(b, Lab, ART):
     assert pg.evaluate(allin), 'back from the Data Center every device is still on the map'
     cur = pg.locator('nav.breadcrumb [aria-current=location]').first.evaluate("e=>getComputedStyle(e).color"); assert cur in ('rgb(248, 250, 252)',), ('current crumb contrast', cur)
     # panels: the open panel is the last crumb; one panel-title style; one close button
-    L.menu('Learn', 'Troubleshooting Academy — tickets, coach, review…'); pg.wait_for_timeout(600)
+    L.learn('Troubleshooting Academy'); pg.wait_for_timeout(600)
     assert crumbs(pg)[-1] == 'Troubleshooting Academy', crumbs(pg)
     t = pg.locator('.acad header h3').first; assert t.evaluate("e=>[getComputedStyle(e).fontSize,getComputedStyle(e).fontWeight]") == ['15px', '650']
     buttons_ok(pg, 'Academy'); pg.locator('.acad .plab-close').first.click(); pg.wait_for_timeout(400)
     # one learning panel at a time; light inputs on light panels (v44 QA P1-4)
-    L.menu('Learn', 'Troubleshooting Academy — tickets, coach, review…'); pg.wait_for_timeout(500)
-    L.menu('Learn', 'How-to guides…'); pg.wait_for_timeout(600); buttons_ok(pg, 'How-to library')
+    L.learn('Troubleshooting Academy'); pg.wait_for_timeout(500)
+    L.learn('Real-world builds'); pg.wait_for_timeout(600); buttons_ok(pg, 'How-to library')
     expect(pg.locator('.learn-host-wrap.academy-host')).to_have_count(0)
     srch = pg.locator('.howto-lib input').first
     if srch.count(): assert srch.evaluate("e=>getComputedStyle(e).backgroundColor") == 'rgb(255, 255, 255)', 'light search field'

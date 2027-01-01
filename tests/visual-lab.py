@@ -175,7 +175,7 @@ with sync_playwright() as p:
     pctx = b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, reduced_motion='reduce')
     ph = pctx.new_page(); LP = Lab(ph); ph.set_default_timeout(12000)
     ph.locator('.menu-burger').click()
-    LP.menu('Learn', 'Visual Lab — Access/Trunk, NAT, STP, HSRP, ACL…')
+    LP.learn('Visual Lab')
     expect(ph.locator('main.vl-page')).to_be_visible()
     pmain = ph.locator('main.vl-page')
     check_phone_pkt = '''() => {

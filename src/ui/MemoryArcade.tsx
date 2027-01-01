@@ -42,10 +42,8 @@ const DECKS:readonly [MatchDeckId,string][]=[
 
 export function MemoryArcade({
  onOpenExercise,
- onBackToBuilder,
 }:{
  onOpenExercise:(exerciseId:string)=>void;
- onBackToBuilder:()=>void;
 }){
  const [tab,setTab]=useState<ArcadeTab>('hooks');
  const [prog,setProg]=useState<ArcadeProgress>(loadArcadeProgress);
@@ -191,7 +189,6 @@ export function MemoryArcade({
     <div className="ma-stat"><strong>{solvedSeqCount}/{SEQUENCE_PUZZLES.length}</strong><span>Sequences solved</span></div>
     <div className="ma-stat"><strong>{prog.bestRosettaStreak}</strong><span>Best CLI streak</span></div>
     <div className="ma-stat"><strong>{prog.xp} XP</strong><span>Memory score</span></div>
-    <button type="button" className="ma-back-btn" onClick={onBackToBuilder}>Open Network Builder ▸</button>
    </div>
   </header>
 

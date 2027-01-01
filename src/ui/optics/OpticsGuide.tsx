@@ -75,7 +75,7 @@ function Devices(){
   {!list.length&&<p>No device in the library has a {speed}G module port.</p>}</section>;
 }
 
-export function OpticsGuide({onBack,onLab}:{onBack:()=>void;onLab:(exercise:string)=>void}){
+export function OpticsGuide({onLab}:{onLab:(exercise:string)=>void}){
  const [tab,setTab]=useState<Tab>('learn'),[done,setDone]=useState<string[]>(loadOpticsDone),[id,setId]=useState(()=>takeOpticsLesson()??OPTICS_LESSONS.find(l=>!done.includes(l.id))?.id??OPTICS_LESSONS[0].id),main=useRef<HTMLDivElement>(null);
  const i=OPTICS_LESSONS.findIndex(l=>l.id===id),l=OPTICS_LESSONS[i],nx=OPTICS_LESSONS[i+1];
  useEffect(()=>{saveOpticsDone(done);},[done]);
@@ -83,7 +83,7 @@ export function OpticsGuide({onBack,onLab}:{onBack:()=>void;onLab:(exercise:stri
  const open=(x:string)=>{setId(x);main.current?.scrollIntoView({block:'start'});};
  const lab=(ex:string,manual?:boolean)=>{if(manual)setFitMode('manual');onLab(ex);};
  return <main className="optics-guide" aria-label="Optics and fiber">
-  <header className="og-head"><div><h1>Optics &amp; Fiber</h1><p>What modules, connectors and fibers do, and how to pick the right one.</p></div><button type="button" className="primary" onClick={onBack}>Open Network Builder</button></header>
+  <header className="og-head"><div><h1>Optics &amp; Fiber</h1><p>What modules, connectors and fibers do, and how to pick the right one.</p></div></header>
   <div className="og-tabs" role="tablist" aria-label="Optics sections" onKeyDown={e=>{const d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(!d)return;e.preventDefault();const n=TABS[(TABS.findIndex(x=>x[0]===tab)+d+TABS.length)%TABS.length][0];setTab(n);document.getElementById(`og-tab-${n}`)?.focus();}}>{TABS.map(([t,n])=><button key={t} id={`og-tab-${t}`} type="button" role="tab" aria-selected={tab===t} aria-controls="og-panel" tabIndex={tab===t?0:-1} onClick={()=>setTab(t)}>{n}</button>)}</div>
   <div ref={main} id="og-panel" role="tabpanel" aria-labelledby={`og-tab-${tab}`}>
   {tab==='learn'&&<div className="og-learn">

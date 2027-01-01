@@ -17,7 +17,7 @@ with sync_playwright() as p:
 
     # 1. Start a guided exercise and click "Go to device" -> unmistakable spotlight ring + badge appear!
     # the item carries its ⌥G shortcut in a <kbd>, so its accessible name is "Guided exercises⌥G" (as contextswitch.py notes): match the start
-    lab.menu('Learn'); page.locator('.menu-list').last.get_by_role('menuitem', name=re.compile(r'^Guided exercises')).click()
+    page.keyboard.press('Alt+g')
     page.locator('.lab-guide .lg-catalog button').first.click()
     go_btn = page.locator('.lab-guide').get_by_role('button', name='Go to device', exact=True).first
     expect(go_btn).to_be_visible(timeout=8000)
